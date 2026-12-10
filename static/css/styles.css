@@ -327,10 +327,11 @@ textarea:focus-visible {
 
 .scope-tabs {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+  flex-wrap: nowrap;
+  gap: 5px;
   padding-bottom: 8px;
   border-bottom: 1px solid var(--sage-teal);
+  overflow-x: auto;
 }
 
 .scope-tab {
@@ -338,11 +339,12 @@ textarea:focus-visible {
   color: var(--teal-navy);
   border: 1px solid var(--sage-teal);
   border-radius: 999px;
-  padding: 5px 12px;
-  font-size: 12.5px;
+  padding: 4px 10px;
+  font-size: 12px;
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
+  flex-shrink: 0;
   transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 
