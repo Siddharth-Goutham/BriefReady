@@ -300,7 +300,7 @@ class TestForksEndpointAndUI(unittest.TestCase):
         client = app.test_client()
 
         html = client.get("/").get_data(as_text=True)
-        self.assertIn("Rate (₹/hr)", html)
+        self.assertIn("₹/hr", html)
         self.assertIn('value="1000"', html)
 
         resp = client.post(

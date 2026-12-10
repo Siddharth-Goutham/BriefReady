@@ -1,0 +1,117 @@
+{% extends "base.html" %}
+
+{% block title %}
+  {% if share_data %}{{ share_data.project_title }} — {{ app_name }}{% else %}Link Not Found — {{ app_name }}{% endif %}
+{% endblock %}
+
+{% block content %}
+<div class="share-shell">
+  <header class="topbar">
+    <div class="brand-group">
+      <h1 class="brand-title">{{ app_name }}</h1>
+      <span class="brand-subtitle">Client Decision Link</span>
+    </div>
+    {% if share_data %}
+    <div class="topbar-meta">
+      <span id="share-lock-pill" class="summary-pill {% if share_data.locked_at %}is-confirmed{% else %}is-amber{% endif %}">
+        {% if share_data.locked_at %}Confirmed &amp; Locked{% else %}Awaiting Your Choices{% endif %}
+      </span>
+    </div>
+    {% endif %}
+  </header>
+
+  {% if not share_data %}
+  <section class="card">
+    <h2 class="card-title">Shared Brief Not Found</h2>
+    <p class="card-description">
+      This decision link may have expired or does not exist. Ask your freelancer for an updated link.
+    </p>
+    <div>
+      <a href="/" class="btn btn-primary btn-compact">Open BriefReady</a>
+    </div>
+  </section>
+  {% else %}
+  <main class="share-main">
+    <section class="card share-summary-card">
+      <div class="share-title-row">
+        <div>
+          <span class="step-tag">Project Brief</span>
+          <h2 class="card-title">{{ share_data.project_title }}</h2>
+        </div>
+        <span class="summary-pill is-blue">Rate: ₹{{ share_data.hourly_rate | int }}/hr</span>
+      </div>
+
+      {% if share_data.summary_text %}
+      <p class="share-summary-text">{{ share_data.summary_text }}</p>
+      {% endif %}
+
+      {% if share_data.confirmed %}
+      <div class="share-confirmed-block">
+        <h3 class="extraction-group-title">Confirmed Scope</h3>
+        <ul class="share-confirmed-list">
+          {% for item in share_data.confirmed %}
+          <li>
+            <strong>{{ item.topic }}:</strong> {{ item.summary }}
+            {% if item.quote %}
+            <span class="share-quote-inline">"{{ item.quote }}"</span>
+            {% endif %}
+          </li>
+          {% endfor %}
+        </ul>
+      </div>
+      {% endif %}
+    </section>
+
+    <section class="share-forks-section" aria-label="Scope Decisions">
+      <div class="share-section-head">
+        <h2 class="card-title">Tap Option A or Option B for Each Decision</h2>
+        <p class="card-description">Preview each option below, watch the total update live, then lock your choices.</p>
+      </div>
+      <div id="client-forks-list" class="share-forks-list"></div>
+    </section>
+
+    <section class="card share-total-bar" aria-label="Selected Scope Total">
+      <div class="share-total-metrics">
+        <div class="share-total-values">
+          <span class="field-label">Selected Scope Total</span>
+          <div id="client-total-display" class="share-total-amount">0h · ₹0</div>
+        </div>
+        <div id="client-locked-banner" class="share-locked-banner" {% if not share_data.locked_at %}hidden{% endif %}>
+          {% if share_data.locked_at %}
+          Locked on {{ share_data.locked_at }}
+          {% endif %}
+        </div>
+      </div>
+
+      <div class="share-confirm-row">
+        <input
+          type="text"
+          id="client-note-input"
+          class="input input-compact"
+          value="{{ share_data.client_note or '' }}"
+          placeholder="Optional note (e.g., preferred pickup time or delivery address)"
+          {% if share_data.locked_at %}disabled{% endif %}
+        />
+        <button
+          type="button"
+          id="confirm-lock-btn"
+          class="btn btn-primary"
+          {% if share_data.locked_at %}disabled{% endif %}
+        >
+          {% if share_data.locked_at %}Choices Locked{% else %}Confirm &amp; Lock Choices{% endif %}
+        </button>
+      </div>
+
+      <div id="client-status-msg" class="status-banner" hidden></div>
+    </section>
+  </main>
+
+  <script id="share-bootstrap-data" type="application/json">{{ share_data | tojson }}</script>
+  {% endif %}
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/fork_previews.js') }}" defer></script>
+<script src="{{ url_for('static', filename='js/share.js') }}" defer></script>
+{% endblock %}

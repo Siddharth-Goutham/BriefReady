@@ -42,11 +42,11 @@
     retryForksBtn: document.getElementById("retry-forks-btn"),
     forksPanelContent: document.getElementById("forks-panel-content"),
     hourlyRateInput: document.getElementById("hourly-rate-input"),
-    forksTotals: document.getElementById("forks-totals"),
     forksList: document.getElementById("forks-list"),
     forksMissingNote: document.getElementById("forks-missing-note"),
     refreshForksBtn: document.getElementById("refresh-forks-btn"),
     appendForksBtn: document.getElementById("append-forks-btn"),
+    shareClientLinkBtn: document.getElementById("share-client-link-btn"),
     tabs: Array.from(document.querySelectorAll(".scope-tab")),
     tabPanels: Array.from(document.querySelectorAll(".tab-panel")),
     generateBtn: document.getElementById("generate-btn"),
@@ -62,9 +62,42 @@
   const maxChars = Number(els.clientMessage.dataset.maxChars) || 8000;
   let lastExtraction = null;
   let forkAnalysis = null;
+  let shareSlug = null;
+  let lockedShareData = null;
+  const previewSides = {};
+  let sharePollTimer = null;
   let checkedDeliverables = {};
   let sourceVisible = true;
   const copyTimers = new WeakMap();
+
+  function isClientLocked() {
+    return Boolean(lockedShareData && lockedShareData.locked_at);
+  }
+
+  function updateShareButtonState() {
+    if (!els.shareClientLinkBtn) return;
+    if (isClientLocked()) {
+      const existingTimer = copyTimers.get(els.shareClientLinkBtn);
+      if (existingTimer) {
+        clearTimeout(existingTimer);
+        copyTimers.delete(els.shareClientLinkBtn);
+      }
+      els.shareClientLinkBtn.disabled = true;
+      els.shareClientLinkBtn.classList.remove("is-copied");
+      els.shareClientLinkBtn.classList.add("is-locked");
+      els.shareClientLinkBtn.textContent = "Choices Locked";
+      els.shareClientLinkBtn.title = `Choices locked by client (${lockedShareData.locked_at})`;
+      return;
+    }
+
+    els.shareClientLinkBtn.disabled = false;
+    els.shareClientLinkBtn.classList.remove("is-locked");
+    els.shareClientLinkBtn.removeAttribute("title");
+    if (!copyTimers.has(els.shareClientLinkBtn)) {
+      els.shareClientLinkBtn.classList.remove("is-copied");
+      els.shareClientLinkBtn.textContent = "Share Client Link";
+    }
+  }
 
   function updateCharCounter() {
     const length = els.clientMessage.value.length;
@@ -90,11 +123,20 @@
       } else {
         els.briefTitle.value = "";
       }
+      if (saved.shareSlug) shareSlug = saved.shareSlug;
+      if (saved.lockedShareData) lockedShareData = saved.lockedShareData;
       if (saved.extractionPayload) {
         renderExtraction(saved.extractionPayload);
       }
       if (saved.forkAnalysis) {
         renderForks(saved.forkAnalysis);
+      }
+      updateShareButtonState();
+      if (shareSlug) {
+        syncShareStatus();
+        if (!(lockedShareData && lockedShareData.locked_at)) {
+          startShareLockPolling();
+        }
       }
     } catch {
       els.briefTitle.value = "";
@@ -110,6 +152,8 @@
         briefContent: els.briefContent.value,
         extractionPayload: lastExtraction,
         forkAnalysis,
+        shareSlug,
+        lockedShareData,
         checkedDeliverables,
       })
     );
@@ -483,6 +527,13 @@
         "is-coral"
       );
     }
+    if (lockedShareData && lockedShareData.locked_at) {
+      appendPill(
+        els.gateSummary,
+        `Client Locked · ${formatCurrency(lockedShareData.locked_total_cost)}`,
+        "is-confirmed"
+      );
+    }
 
     const sourceForHighlight = payload.sanitized_text || els.clientMessage.value.trim();
     renderHighlightedSource(sourceForHighlight, confirmed, unclear);
@@ -531,16 +582,11 @@
 
   function recalculateForkTotals() {
     if (!forkAnalysis || !Array.isArray(forkAnalysis.forks)) {
-      els.forksTotals.innerHTML = "";
       return;
     }
 
     const rate = getHourlyRate();
     forkAnalysis.hourly_rate = rate;
-
-    let totalHoursA = 0;
-    let totalHoursB = 0;
-    let includedCount = 0;
 
     forkAnalysis.forks.forEach((fork, idx) => {
       const hoursA = Math.max(0, Number(fork.option_a.hours) || 0);
@@ -552,51 +598,30 @@
       fork.hours_swing = Math.round((hoursB - hoursA) * 100) / 100;
       fork.cost_swing = Math.round((fork.option_b.cost - fork.option_a.cost) * 100) / 100;
 
-      if (fork.included !== false) {
-        totalHoursA += hoursA;
-        totalHoursB += hoursB;
-        includedCount += 1;
-      }
-
       const card = els.forksList.children[idx];
       if (card) {
         card.classList.toggle("is-excluded", fork.included === false);
-        const swingPill = card.querySelector("[data-role='swing-pill']");
         const costAEl = card.querySelector("[data-role='cost-a']");
         const costBEl = card.querySelector("[data-role='cost-b']");
-        if (swingPill) {
-          const sign = fork.hours_swing >= 0 ? "+" : "";
-          swingPill.textContent = `${sign}${formatHours(fork.hours_swing)} · ${sign}${formatCurrency(fork.cost_swing)}`;
-        }
         if (costAEl) costAEl.textContent = formatCurrency(fork.option_a.cost);
         if (costBEl) costBEl.textContent = formatCurrency(fork.option_b.cost);
+        if (typeof card._refreshPreview === "function") {
+          card._refreshPreview();
+        }
       }
     });
-
-    const totalCostA = totalHoursA * rate;
-    const totalCostB = totalHoursB * rate;
-    const swingHours = totalHoursB - totalHoursA;
-    const swingCost = totalCostB - totalCostA;
-
-    els.forksTotals.innerHTML = "";
-    appendPill(
-      els.forksTotals,
-      `Opt A: ${formatHours(totalHoursA)} (${formatCurrency(totalCostA)})`,
-      "is-confirmed"
-    );
-    appendPill(
-      els.forksTotals,
-      `Opt B: ${formatHours(totalHoursB)} (${formatCurrency(totalCostB)})`,
-      "is-amber"
-    );
-    appendPill(
-      els.forksTotals,
-      `Swing (${includedCount}): +${formatHours(swingHours)} (+${formatCurrency(swingCost)})`,
-      "is-blue"
-    );
   }
 
   function renderForks(analysis) {
+    const isLocked = isClientLocked();
+    els.hourlyRateInput.readOnly = isLocked;
+    if (isLocked) {
+      els.hourlyRateInput.setAttribute("aria-readonly", "true");
+    } else {
+      els.hourlyRateInput.removeAttribute("aria-readonly");
+    }
+    els.refreshForksBtn.disabled = isLocked;
+
     els.forksErrorBox.hidden = true;
     if (!analysis) {
       forkAnalysis = null;
@@ -617,6 +642,13 @@
     els.forksPanelContent.hidden = false;
     els.forksList.innerHTML = "";
 
+    const previewContext = {
+      domain: analysis.domain || "digital_web",
+      projectTitle: els.briefTitle.value.trim() || (lastExtraction && lastExtraction.project_title) || "Client Project",
+      summaryText: (lastExtraction && lastExtraction.sanitized_text) || "",
+      confirmed: (lastExtraction && lastExtraction.extraction && lastExtraction.extraction.confirmed) || [],
+    };
+
     const forks = analysis.forks || [];
     if (forks.length === 0) {
       const noneMsg = document.createElement("p");
@@ -625,6 +657,16 @@
       els.forksList.appendChild(noneMsg);
     } else {
       forks.forEach((fork) => {
+        const lockedPick =
+          lockedShareData && lockedShareData.locked_choices
+            ? lockedShareData.locked_choices[fork.slot]
+            : null;
+        if (!previewSides[fork.slot]) {
+          previewSides[fork.slot] = lockedPick === "option_b" ? "b" : "a";
+        } else if (lockedPick) {
+          previewSides[fork.slot] = lockedPick === "option_b" ? "b" : "a";
+        }
+
         const card = document.createElement("div");
         card.className = "fork-card" + (fork.included === false ? " is-excluded" : "");
 
@@ -633,76 +675,76 @@
 
         const titleGroup = document.createElement("div");
         titleGroup.className = "fork-title-group";
-        const rankBadge = document.createElement("span");
-        rankBadge.className = "fork-rank-badge";
-        rankBadge.textContent = `#${fork.rank}`;
-        const slotTitle = document.createElement("span");
-        slotTitle.textContent = fork.slot_label;
-        titleGroup.append(rankBadge, slotTitle);
+        titleGroup.textContent = fork.slot_label;
+        head.appendChild(titleGroup);
 
-        const controls = document.createElement("div");
-        controls.className = "fork-head-controls";
+        if (!isLocked) {
+          const controls = document.createElement("div");
+          controls.className = "fork-head-controls";
 
-        const swingPill = document.createElement("span");
-        swingPill.className = "summary-pill is-blue";
-        swingPill.dataset.role = "swing-pill";
-        controls.appendChild(swingPill);
+          const includeLabel = document.createElement("label");
+          includeLabel.className = "fork-include-toggle";
+          const includeBox = document.createElement("input");
+          includeBox.type = "checkbox";
+          includeBox.checked = fork.included !== false;
+          includeBox.addEventListener("change", () => {
+            fork.included = includeBox.checked;
+            recalculateForkTotals();
+            saveDraft();
+          });
+          includeLabel.append(includeBox, document.createTextNode("Include"));
+          controls.appendChild(includeLabel);
 
-        const includeLabel = document.createElement("label");
-        includeLabel.className = "fork-include-toggle";
-        const includeBox = document.createElement("input");
-        includeBox.type = "checkbox";
-        includeBox.checked = fork.included !== false;
-        includeBox.addEventListener("change", () => {
-          fork.included = includeBox.checked;
-          recalculateForkTotals();
-          saveDraft();
-        });
-        includeLabel.append(includeBox, document.createTextNode("Include"));
-        controls.appendChild(includeLabel);
+          head.appendChild(controls);
+        }
 
-        head.append(titleGroup, controls);
         card.appendChild(head);
 
-        if (fork.decision_question) {
-          const questionLine = document.createElement("p");
-          questionLine.className = "fork-decision-question";
-          if (fork.matched_source) {
-            const sourceTag = document.createElement("span");
-            sourceTag.className =
-              "question-row-tag" + (fork.matched_source === "missing" ? " is-missing" : "");
-            sourceTag.textContent =
-              fork.matched_source === "missing" ? "Missing" : "Unclear";
-            questionLine.appendChild(sourceTag);
-          }
-          questionLine.appendChild(document.createTextNode(fork.decision_question));
-          card.appendChild(questionLine);
-        }
+        const previewContainer = document.createElement("div");
+        previewContainer.className = "fork-preview-slot";
 
         const grid = document.createElement("div");
         grid.className = "fork-options-grid";
 
-        const buildOptionCol = (sideKey, titleText, optObj, cssClass) => {
+        const refreshPreview = () => {
+          if (window.BriefReadyPreviews) {
+            window.BriefReadyPreviews.renderPreview(
+              previewContainer,
+              fork,
+              previewSides[fork.slot],
+              previewContext,
+              (side) => {
+                previewSides[fork.slot] = side;
+                updatePreviewSelection();
+              }
+            );
+          }
+        };
+        card._refreshPreview = refreshPreview;
+
+        const buildOptionCol = (sideKey, optObj, cssClass) => {
+          const isClientChosen =
+            (sideKey === "a" && lockedPick === "option_a") ||
+            (sideKey === "b" && lockedPick === "option_b");
           const box = document.createElement("div");
-          box.className = `fork-option-box ${cssClass}`;
+          box.className =
+            `fork-option-box ${cssClass}` +
+            (previewSides[fork.slot] === sideKey ? " is-previewing" : "") +
+            (isClientChosen ? " is-client-chosen" : "");
+          box.dataset.side = sideKey;
+          box.style.cursor = "pointer";
 
           const top = document.createElement("div");
           top.className = "fork-option-top";
-          const sideSpan = document.createElement("span");
-          sideSpan.textContent = titleText;
+          const labelSpan = document.createElement("span");
+          labelSpan.textContent = optObj.label;
           const costSpan = document.createElement("span");
+          costSpan.className = "fork-option-cost";
           costSpan.dataset.role = sideKey === "a" ? "cost-a" : "cost-b";
-          top.append(sideSpan, costSpan);
-
-          const desc = document.createElement("div");
-          desc.className = "fork-option-label";
-          desc.textContent = optObj.label;
+          top.append(labelSpan, costSpan);
 
           const effortRow = document.createElement("div");
           effortRow.className = "fork-option-effort";
-
-          const buildersSpan = document.createElement("span");
-          buildersSpan.textContent = (optObj.builders || []).join(", ");
 
           const hoursLabel = document.createElement("label");
           hoursLabel.className = "fork-hours-label";
@@ -713,23 +755,48 @@
           hoursInput.step = "0.5";
           hoursInput.className = "input input-hours";
           hoursInput.value = optObj.hours;
+          hoursInput.readOnly = isLocked;
+          if (isLocked) {
+            hoursInput.setAttribute("aria-readonly", "true");
+          }
+          hoursInput.addEventListener("click", (e) => e.stopPropagation());
           hoursInput.addEventListener("input", () => {
+            if (isLocked) return;
             optObj.hours = Math.max(0, Number(hoursInput.value) || 0);
             recalculateForkTotals();
+            refreshPreview();
             saveDraft();
           });
           hoursLabel.appendChild(hoursInput);
+          effortRow.appendChild(hoursLabel);
 
-          effortRow.append(buildersSpan, hoursLabel);
-          box.append(top, desc, effortRow);
+          if (isClientChosen) {
+            const chosenTag = document.createElement("span");
+            chosenTag.className = "fork-chosen-tag";
+            chosenTag.textContent = "Chosen";
+            effortRow.appendChild(chosenTag);
+          }
+
+          box.append(top, effortRow);
+          box.addEventListener("click", () => {
+            previewSides[fork.slot] = sideKey;
+            updatePreviewSelection();
+          });
           return box;
         };
 
-        grid.append(
-          buildOptionCol("a", "Option A", fork.option_a, "is-option-a"),
-          buildOptionCol("b", "Option B", fork.option_b, "is-option-b")
-        );
-        card.appendChild(grid);
+        const colA = buildOptionCol("a", fork.option_a, "is-option-a");
+        const colB = buildOptionCol("b", fork.option_b, "is-option-b");
+        grid.append(colA, colB);
+
+        const updatePreviewSelection = () => {
+          colA.classList.toggle("is-previewing", previewSides[fork.slot] === "a");
+          colB.classList.toggle("is-previewing", previewSides[fork.slot] === "b");
+          refreshPreview();
+        };
+
+        refreshPreview();
+        card.append(grid, previewContainer);
         els.forksList.appendChild(card);
       });
     }
@@ -831,6 +898,10 @@
       }
 
       checkedDeliverables = {};
+      stopShareLockPolling();
+      shareSlug = null;
+      lockedShareData = null;
+      updateShareButtonState();
       els.briefTitle.value = data.project_title || "Client Project Brief";
       els.briefContent.value = toPlainBriefText(data.brief_markdown || "");
       renderExtraction(data);
@@ -890,6 +961,136 @@
       setStatus(`Unable to refine brief: ${err.message}`, "alert");
     } finally {
       setBusy(false);
+    }
+  }
+
+  function stopShareLockPolling() {
+    if (sharePollTimer) {
+      clearInterval(sharePollTimer);
+      sharePollTimer = null;
+    }
+  }
+
+  function startShareLockPolling() {
+    if (!shareSlug || (lockedShareData && lockedShareData.locked_at)) {
+      stopShareLockPolling();
+      return;
+    }
+    if (sharePollTimer) return;
+    sharePollTimer = setInterval(() => {
+      if (document.visibilityState === "hidden") return;
+      syncShareStatus();
+    }, 4000);
+  }
+
+  async function syncShareStatus() {
+    if (!shareSlug) return;
+    try {
+      const response = await fetch(`/api/share/${encodeURIComponent(shareSlug)}`);
+      if (!response.ok) return;
+      const data = await response.json();
+      const prevLockedAt = lockedShareData ? lockedShareData.locked_at : null;
+      const changed =
+        prevLockedAt !== data.locked_at ||
+        JSON.stringify(lockedShareData ? lockedShareData.locked_choices : null) !==
+          JSON.stringify(data.locked_choices);
+
+      lockedShareData = data;
+      if (data.locked_at) {
+        stopShareLockPolling();
+      }
+      if (changed) {
+        if (lastExtraction) {
+          renderExtraction(lastExtraction);
+        }
+        if (forkAnalysis) {
+          renderForks(forkAnalysis);
+        }
+        updateShareButtonState();
+        saveDraft();
+        if (!prevLockedAt && data.locked_at) {
+          setStatus(`Client locked choices (${data.locked_at}).`, "accent");
+        }
+      }
+    } catch {
+      // Ignore transient network errors during background sync.
+    }
+  }
+
+  async function handleShareClientLink() {
+    if (isClientLocked()) {
+      updateShareButtonState();
+      setStatus(
+        "Client choices are already locked for this brief. Click Clear or Generate Brief for a new request.",
+        "accent"
+      );
+      return;
+    }
+    if (!lastExtraction && !els.briefContent.value.trim()) {
+      setStatus("Generate a brief before sharing a client link.", "alert");
+      return;
+    }
+
+    els.shareClientLinkBtn.disabled = true;
+    try {
+      const response = await fetch("/api/share", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          slug: shareSlug,
+          project_title: els.briefTitle.value.trim() || "Client Project Brief",
+          summary_text:
+            (lastExtraction && lastExtraction.sanitized_text) ||
+            els.clientMessage.value.trim(),
+          confirmed:
+            (lastExtraction &&
+              lastExtraction.extraction &&
+              lastExtraction.extraction.confirmed) ||
+            [],
+          forks: (forkAnalysis && forkAnalysis.forks) || [],
+          hourly_rate: getHourlyRate(),
+          domain: (forkAnalysis && forkAnalysis.domain) || "digital_web",
+          brief_draft: els.briefContent.value.trim(),
+        }),
+      });
+      const data = await response.json();
+      if (response.status === 409 && data.share) {
+        lockedShareData = data.share;
+        stopShareLockPolling();
+        if (lastExtraction) renderExtraction(lastExtraction);
+        if (forkAnalysis) renderForks(forkAnalysis);
+        updateShareButtonState();
+        saveDraft();
+        setStatus(data.error || "Client choices are already locked for this brief.", "accent");
+        return;
+      }
+      if (!response.ok) {
+        throw new Error(data.error || `Share failed (${response.status})`);
+      }
+
+      shareSlug = data.slug;
+      lockedShareData = data;
+      saveDraft();
+      startShareLockPolling();
+
+      try {
+        await navigator.clipboard.writeText(data.share_url);
+        const existingTimer = copyTimers.get(els.shareClientLinkBtn);
+        if (existingTimer) clearTimeout(existingTimer);
+        els.shareClientLinkBtn.textContent = "Link Copied!";
+        els.shareClientLinkBtn.classList.add("is-copied");
+        const timer = setTimeout(() => {
+          copyTimers.delete(els.shareClientLinkBtn);
+          updateShareButtonState();
+        }, 1800);
+        copyTimers.set(els.shareClientLinkBtn, timer);
+      } catch {
+        setStatus(`Client link ready: ${data.share_url}`, "accent");
+      }
+    } catch (err) {
+      setStatus(`Unable to create share link: ${err.message}`, "alert");
+    } finally {
+      updateShareButtonState();
     }
   }
 
@@ -962,6 +1163,10 @@
     els.briefContent.value = "";
     els.refineInstruction.value = "";
     checkedDeliverables = {};
+    stopShareLockPolling();
+    shareSlug = null;
+    lockedShareData = null;
+    updateShareButtonState();
     renderExtraction(null);
     renderForks(null);
     activateTab("draft");
@@ -971,6 +1176,7 @@
   });
 
   els.hourlyRateInput.addEventListener("input", () => {
+    if (isClientLocked()) return;
     recalculateForkTotals();
     saveDraft();
   });
@@ -1010,11 +1216,17 @@
   });
 
   els.tabs.forEach((tab) => {
-    tab.addEventListener("click", () => activateTab(tab.dataset.tab));
+    tab.addEventListener("click", () => {
+      activateTab(tab.dataset.tab);
+      if (tab.dataset.tab === "forks" && shareSlug) {
+        syncShareStatus();
+      }
+    });
   });
 
   els.generateBtn.addEventListener("click", handleGenerate);
   els.refineBtn.addEventListener("click", handleRefine);
+  els.shareClientLinkBtn.addEventListener("click", handleShareClientLink);
   els.copyBriefBtn.addEventListener("click", handleCopyBrief);
   els.copyQuestionsBtn.addEventListener("click", handleCopyQuestions);
   els.healthBtn.addEventListener("click", checkHealth);

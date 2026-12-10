@@ -17,6 +17,7 @@ from .fork_engine import ForkEngine
 from .input_guard import InputGuard, InputGuardError, SanitizedInput
 from .llm_provider import LLMProvider, LLMProviderError, LLMResponse, ProviderEndpoint
 from .quote_gate import QuoteGate, is_verbatim_quote
+from .share_store import SharedBriefRecord, ShareStore, resolve_sqlite_path
 from .schemas import (
     ConfirmedItem,
     DecisionSlots,
@@ -64,6 +65,8 @@ __all__ = [
     "SLOT_LABELS",
     "SLOT_LABELS_BY_DOMAIN",
     "SanitizedInput",
+    "ShareStore",
+    "SharedBriefRecord",
     "SlotOptionMeta",
     "UnclearItem",
     "UnstatedConsensusItem",
@@ -72,4 +75,5 @@ __all__ = [
     "get_slot_label",
     "get_slot_option_meta",
     "is_verbatim_quote",
+    "resolve_sqlite_path",
 ]

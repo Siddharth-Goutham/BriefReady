@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from flask import Flask, jsonify, render_template, request
+from pathlib import Path
+
+from flask import Flask, jsonify, render_template, request, url_for
 
 from config import Config
 from services.builder_agents import BuilderAgentError, ParallelBuilderGraph
@@ -11,6 +13,7 @@ from services.input_guard import InputGuard, InputGuardError
 from services.llm_provider import LLMProvider, LLMProviderError
 from services.quote_gate import QuoteGate
 from services.schemas import ConfirmedItem, MissingItem, UnclearItem
+from services.share_store import ShareStore, resolve_sqlite_path
 
 
 def create_app(
@@ -38,6 +41,11 @@ def create_app(
     )
     builder_graph = ParallelBuilderGraph(provider=provider)
     fork_engine = ForkEngine(top_n=3)
+    db_path = resolve_sqlite_path(
+        str(app.config.get("DATABASE_URL", "")),
+        Path(__file__).resolve().parent,
+    )
+    share_store = ShareStore(db_path=db_path)
 
     app.extensions["llm_provider"] = provider
     app.extensions["input_guard"] = input_guard
@@ -45,6 +53,7 @@ def create_app(
     app.extensions["extractor"] = extractor
     app.extensions["builder_graph"] = builder_graph
     app.extensions["fork_engine"] = fork_engine
+    app.extensions["share_store"] = share_store
 
     @app.get("/")
     def workspace():
@@ -230,6 +239,113 @@ def create_app(
             hourly_rate=hourly_rate,
         )
         return jsonify(analysis.model_dump())
+
+    @app.post("/api/share")
+    def create_share_link():
+        payload = request.get_json(silent=True) or {}
+        project_title = (payload.get("project_title") or "").strip() or "Client Project Brief"
+        summary_text = (payload.get("summary_text") or "").strip()
+        brief_draft = (payload.get("brief_draft") or "").strip()
+        domain = (payload.get("domain") or "digital_web").strip()
+        if domain not in ("digital_web", "product_order"):
+            domain = "digital_web"
+
+        raw_rate = payload.get("hourly_rate", DEFAULT_HOURLY_RATE)
+        try:
+            hourly_rate = float(raw_rate)
+            if hourly_rate <= 0:
+                raise ValueError
+        except (TypeError, ValueError):
+            return jsonify({"error": "hourly_rate must be a positive number."}), 400
+
+        confirmed = payload.get("confirmed") or []
+        forks = [
+            f
+            for f in (payload.get("forks") or [])
+            if isinstance(f, dict) and f.get("included", True) is not False
+        ]
+        if not forks and not confirmed and not brief_draft:
+            return jsonify({"error": "Generate a brief or forks before sharing a client link."}), 400
+
+        store: ShareStore = app.extensions["share_store"]
+        existing_slug = (payload.get("slug") or "").strip() or None
+        if existing_slug:
+            existing_record = store.get_share(existing_slug)
+            if existing_record and existing_record.locked_at:
+                return (
+                    jsonify(
+                        {
+                            "error": "Client choices are already locked for this brief.",
+                            "share": existing_record.to_dict(),
+                        }
+                    ),
+                    409,
+                )
+
+        record = store.save_share(
+            project_title=project_title,
+            summary_text=summary_text,
+            confirmed=confirmed,
+            forks=forks,
+            hourly_rate=hourly_rate,
+            domain=domain,
+            brief_draft=brief_draft,
+            slug=existing_slug,
+        )
+        share_path = url_for("client_share_page", slug=record.slug)
+        share_url = url_for("client_share_page", slug=record.slug, _external=True)
+        return jsonify(
+            {
+                **record.to_dict(),
+                "share_path": share_path,
+                "share_url": share_url,
+            }
+        )
+
+    @app.get("/api/share/<slug>")
+    def get_share_status(slug: str):
+        store: ShareStore = app.extensions["share_store"]
+        record = store.get_share(slug)
+        if record is None:
+            return jsonify({"error": "Shared brief not found."}), 404
+        return jsonify(record.to_dict())
+
+    @app.post("/api/share/<slug>/lock")
+    def lock_share_choices(slug: str):
+        payload = request.get_json(silent=True) or {}
+        choices = payload.get("choices")
+        if not isinstance(choices, dict):
+            return jsonify({"error": "choices object is required."}), 400
+
+        client_note = str(payload.get("client_note") or "")
+        store: ShareStore = app.extensions["share_store"]
+        try:
+            updated = store.lock_choices(slug, choices, client_note=client_note)
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+
+        if updated is None:
+            return jsonify({"error": "Shared brief not found."}), 404
+        return jsonify(updated.to_dict())
+
+    @app.get("/share/<slug>")
+    def client_share_page(slug: str):
+        store: ShareStore = app.extensions["share_store"]
+        record = store.get_share(slug)
+        if record is None:
+            return (
+                render_template(
+                    "share.html",
+                    app_name=app.config["APP_NAME"],
+                    share_data=None,
+                ),
+                404,
+            )
+        return render_template(
+            "share.html",
+            app_name=app.config["APP_NAME"],
+            share_data=record.to_dict(),
+        )
 
     return app
 

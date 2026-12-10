@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>{{ app_name }} — Client Scoping Workspace</title>
+  <title>{% block title %}{{ app_name }} — Client Scoping Workspace{% endblock %}</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link
@@ -14,6 +14,9 @@
 </head>
 <body>
   {% block content %}{% endblock %}
+  {% block scripts %}
+  <script src="{{ url_for('static', filename='js/fork_previews.js') }}" defer></script>
   <script src="{{ url_for('static', filename='js/app.js') }}" defer></script>
+  {% endblock %}
 </body>
 </html>
