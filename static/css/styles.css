@@ -278,10 +278,16 @@ textarea:focus-visible {
   gap: 8px;
 }
 
+[hidden] {
+  display: none !important;
+}
+
 .btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
+  white-space: nowrap;
   border-radius: 8px;
   padding: 10px 18px;
   font-size: 14px;
@@ -322,11 +328,13 @@ textarea:focus-visible {
   background: transparent;
   color: var(--teal-navy);
   border-color: var(--sage-teal);
-  padding: 7px 13px;
+  padding: 6px 12px;
   font-size: 13px;
+  line-height: 1.25;
 }
 
-.btn-subtle:hover:not(:disabled) {
+.btn-subtle:hover:not(:disabled),
+.btn-subtle.is-copied {
   background: var(--peach-tint);
   border-color: var(--soft-peach);
 }

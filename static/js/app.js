@@ -21,7 +21,6 @@
     loadSampleBtn: document.getElementById("load-sample-btn"),
     copyBriefBtn: document.getElementById("copy-brief-btn"),
     healthBtn: document.getElementById("health-btn"),
-    providerTag: document.getElementById("provider-tag"),
     statusBanner: document.getElementById("status-banner"),
   };
 
@@ -106,10 +105,6 @@
       if (!els.briefTitle.value.trim()) {
         els.briefTitle.value = deriveTitle(message);
       }
-      els.providerTag.hidden = false;
-      els.providerTag.textContent = data.fallback_used
-        ? `Fallback · ${data.model}`
-        : data.model;
       saveDraft();
       setStatus(
         data.fallback_used
@@ -147,10 +142,6 @@
       });
       els.briefContent.value = data.content;
       els.refineInstruction.value = "";
-      els.providerTag.hidden = false;
-      els.providerTag.textContent = data.fallback_used
-        ? `Fallback · ${data.model}`
-        : data.model;
       saveDraft();
       setStatus(
         data.fallback_used
@@ -164,6 +155,8 @@
     }
   }
 
+  let copyResetTimer = null;
+
   async function handleCopy() {
     const title = els.briefTitle.value.trim();
     const content = els.briefContent.value.trim();
@@ -174,7 +167,16 @@
     const fullText = title ? `# ${title}\n\n${content}` : content;
     try {
       await navigator.clipboard.writeText(fullText);
-      setStatus("Copied brief to clipboard.", "accent");
+      if (copyResetTimer) {
+        clearTimeout(copyResetTimer);
+      }
+      els.copyBriefBtn.textContent = "Copied!";
+      els.copyBriefBtn.classList.add("is-copied");
+      copyResetTimer = setTimeout(() => {
+        els.copyBriefBtn.textContent = "Copy Brief";
+        els.copyBriefBtn.classList.remove("is-copied");
+        copyResetTimer = null;
+      }, 1800);
     } catch {
       setStatus("Clipboard copy blocked by browser; select text manually.", "alert");
     }
@@ -211,7 +213,6 @@
     els.briefTitle.value = "";
     els.briefContent.value = "";
     els.refineInstruction.value = "";
-    els.providerTag.hidden = true;
     saveDraft();
     setStatus("Cleared workspace.");
   });
