@@ -24,6 +24,7 @@ from services.schemas import ConfirmedItem, DecisionSlots, MissingItem, UnclearI
 _FENCE_RE = re.compile(r"```(?:json)?\s*|\s*```", re.IGNORECASE)
 _TRAILING_COMMA_RE = re.compile(r",\s*([}\]])")
 _STAGGER_OFFSETS: dict[str, float] = {"lean": 0.0, "typical": 0.2, "thorough": 0.4}
+DEFAULT_BUILDER_SEED = 42
 
 
 class BuilderAgentError(RuntimeError):
@@ -230,7 +231,8 @@ class ParallelBuilderGraph:
         try:
             response = self.provider.complete(
                 messages,
-                temperature=0.1,
+                temperature=0.0,
+                seed=DEFAULT_BUILDER_SEED,
                 max_tokens=self.max_tokens,
                 validator=_validate,
             )

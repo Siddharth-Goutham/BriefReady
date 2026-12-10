@@ -320,6 +320,23 @@ class ForkEngine:
             for idx, entry in enumerate(selected_entries)
         ]
 
+        if not top_forks and has_step2_unresolved and stability_check is None:
+            synthesized = self.analyze_deterministic_fallback(
+                sanitized_text="",
+                confirmed=confirmed_list,
+                unclear=unclear_list,
+                missing=missing_list,
+                hourly_rate=rate,
+                domain=resolved_domain,
+            )
+            return synthesized.model_copy(
+                update={
+                    "builders": builder_map,
+                    "builder_totals": builder_totals,
+                    "filtered_noise_slots": filtered_noise_slots,
+                }
+            )
+
         covered_keys: set[tuple[Literal["unclear", "missing"], int]] = set()
         for _, keys in selected_entries:
             covered_keys.update(keys)

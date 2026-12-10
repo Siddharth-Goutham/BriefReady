@@ -493,6 +493,99 @@ class TestExtractionEndpoints(unittest.TestCase):
         self.assertNotIn("baker@cake.example", data["sanitized_text"])
         self.assertTrue(data["extraction"]["confirmed"][0]["is_deliverable"])
 
+    def test_extractor_temp_zero_seed_fallback_and_sqlite_cache_persistence(self):
+        import tempfile
+        from pathlib import Path
+
+        valid_json = json.dumps(
+            {
+                "project_title": "Clinic Site",
+                "confirmed": [
+                    {
+                        "topic": "Pages",
+                        "summary": "4 pages requested",
+                        "quote": "4 pages",
+                        "is_deliverable": True,
+                    }
+                ],
+                "unclear": [
+                    {
+                        "topic": "Budget",
+                        "summary": "Budget around ₹35,000 tentative",
+                        "question": "Is ₹35,000 a strict Phase 1 ceiling?",
+                        "quote": "around ₹35,000",
+                    }
+                ],
+                "missing": [
+                    {
+                        "topic": "Hosting",
+                        "summary": "Hosting owner not stated",
+                        "question": "Do you already have a domain and hosting?",
+                        "quote": None,
+                    }
+                ],
+            }
+        )
+        captured: list[dict] = []
+
+        class _StrictNoSeedCompletions:
+            def create(self, **kwargs):
+                captured.append(kwargs)
+                if "seed" in kwargs:
+                    raise TypeError("unexpected keyword argument 'seed'")
+                return SimpleNamespace(
+                    choices=[SimpleNamespace(message=SimpleNamespace(content=valid_json))]
+                )
+
+        class _StrictClient:
+            def __init__(self):
+                self.chat = SimpleNamespace(completions=_StrictNoSeedCompletions())
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = Path(tmpdir) / "extract_cache.db"
+            provider = LLMProvider(
+                primary=ProviderEndpoint("primary", "https://p/v1", "k1", "m1"),
+                fallback=ProviderEndpoint("fallback", "", "", ""),
+                client_factory=lambda *_: _StrictClient(),
+            )
+            app1 = create_app(
+                {"TESTING": True, "DATABASE_URL": f"sqlite:///{db_path}"},
+                llm_provider=provider,
+            )
+            client1 = app1.test_client()
+
+            r1 = client1.post(
+                "/api/extract",
+                json={"message": "Clinic site with 4 pages, budget around ₹35,000. Call +91 98765 43210."},
+            )
+            self.assertEqual(r1.status_code, 200)
+            d1 = r1.get_json()
+            self.assertFalse(d1["cached"])
+            self.assertEqual(d1["guard"]["phones_masked"], 1)
+            self.assertEqual(captured[0]["temperature"], 0.0)
+            self.assertEqual(captured[0]["seed"], 42)
+            # Strict client rejected `seed` and automatically retried without `seed`
+            self.assertNotIn("seed", captured[1])
+            calls_after_first = len(captured)
+
+            # Second request with identical masked text (and restart onto new app sharing SQLite) hits cache!
+            app2 = create_app(
+                {"TESTING": True, "DATABASE_URL": f"sqlite:///{db_path}"},
+                llm_provider=provider,
+            )
+            client2 = app2.test_client()
+            r2 = client2.post(
+                "/api/extract",
+                json={"message": "Clinic site with 4 pages, budget around ₹35,000.   Call +91 91234 56789."},
+            )
+            self.assertEqual(r2.status_code, 200)
+            d2 = r2.get_json()
+            self.assertTrue(d2["cached"])
+            self.assertEqual(len(captured), calls_after_first)
+            self.assertEqual(d2["extraction"], d1["extraction"])
+            self.assertEqual(len(d2["extraction"]["unclear"]), len(d1["extraction"]["unclear"]))
+            self.assertEqual(len(d2["extraction"]["missing"]), len(d1["extraction"]["missing"]))
+
 
 if __name__ == "__main__":
     unittest.main()

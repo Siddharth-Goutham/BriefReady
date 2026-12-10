@@ -612,6 +612,131 @@ class TestForksEndpointAndUI(unittest.TestCase):
         self.assertGreaterEqual(len(data["forks"]), 2)
         self.assertEqual(data["forks"][0]["decision_question"], "Do you want 12 matching cupcakes?")
 
+    def test_unanimous_builders_still_synthesize_forks_when_unclear_or_missing_exist(self):
+        from services.schemas import MissingItem, UnclearItem
+
+        unanimous = DecisionSlots.model_validate_json(_slots_json())
+        builders = BuilderRunResult(
+            lean=unanimous,
+            typical=unanimous,
+            thorough=unanimous,
+            domain="product_order",
+        )
+        unclear = [
+            UnclearItem(
+                topic="Cupcakes & Eggless",
+                summary="Cupcakes and eggless 500g undecided",
+                question="Do you want 12 cupcakes or the eggless 500g option?",
+                quote="cupcakes or eggless 500g",
+                quote_verified=True,
+            )
+        ]
+        missing = [
+            MissingItem(
+                topic="Pickup vs Delivery",
+                summary="Fulfillment method not given",
+                question="Will you pick up or need doorstep delivery?",
+                quote=None,
+                quote_verified=False,
+            )
+        ]
+
+        analysis = ForkEngine(top_n=3).analyze(
+            builders,
+            unclear=unclear,
+            missing=missing,
+            hourly_rate=1000.0,
+            domain="product_order",
+        )
+        self.assertGreaterEqual(len(analysis.forks), 2)
+        self.assertEqual(analysis.forks[0].decision_question, unclear[0].question)
+        self.assertEqual(analysis.forks[1].decision_question, missing[0].question)
+
+    def test_builder_uses_temp_zero_and_forks_cache_respects_bypass_cache(self):
+        import tempfile
+        from pathlib import Path
+
+        captured: list[dict] = []
+        lock = threading.Lock()
+        call_counts = {"calls": 0}
+
+        class _CountingRoleCompletions:
+            def create(self, **kwargs):
+                system_msg = kwargs["messages"][0]["content"]
+                role = "lean"
+                if "TYPICAL BUILDER" in system_msg:
+                    role = "typical"
+                elif "THOROUGH BUILDER" in system_msg:
+                    role = "thorough"
+
+                with lock:
+                    call_counts["calls"] += 1
+                    captured.append({"role": role, **kwargs})
+
+                opt = "enquiry_form" if role != "thorough" else "full_checkout"
+                return SimpleNamespace(
+                    choices=[
+                        SimpleNamespace(
+                            message=SimpleNamespace(content=_slots_json(ordering_payment=opt))
+                        )
+                    ]
+                )
+
+        class _CountingClient:
+            def __init__(self):
+                self.chat = SimpleNamespace(completions=_CountingRoleCompletions())
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = Path(tmpdir) / "forks_cache.db"
+            provider = LLMProvider(
+                primary=ProviderEndpoint("primary", "https://p/v1", "k1", "m1"),
+                fallback=ProviderEndpoint("fallback", "", "", ""),
+                client_factory=lambda *_: _CountingClient(),
+            )
+            app = create_app(
+                {"TESTING": True, "DATABASE_URL": f"sqlite:///{db_path}"},
+                llm_provider=provider,
+            )
+            client = app.test_client()
+
+            payload = {
+                "message": "Need a 5-page clinic site. WhatsApp +91 98765 43210.",
+                "unclear": [
+                    {
+                        "topic": "Payment Flow",
+                        "summary": "Payment unspecified",
+                        "question": "Online payment or enquiry form?",
+                        "quote": "Need a 5-page clinic site.",
+                        "quote_verified": True,
+                    }
+                ],
+                "missing": [],
+            }
+
+            r1 = client.post("/api/forks", json=payload)
+            self.assertEqual(r1.status_code, 200)
+            self.assertEqual(call_counts["calls"], 3)
+            for item in captured:
+                self.assertEqual(item["temperature"], 0.0)
+                self.assertEqual(item["seed"], 42)
+
+            # Repeat with equivalent whitespace variation -> cache hit (0 new LLM calls)
+            r2 = client.post(
+                "/api/forks",
+                json={
+                    **payload,
+                    "message": "Need a 5-page clinic site.   WhatsApp +91 98765 43210.\n",
+                },
+            )
+            self.assertEqual(r2.status_code, 200)
+            self.assertEqual(r2.get_json(), r1.get_json())
+            self.assertEqual(call_counts["calls"], 3)
+
+            # Explicit Re-run (`bypass_cache: True`) invokes builders again cleanly
+            r3 = client.post("/api/forks", json={**payload, "bypass_cache": True})
+            self.assertEqual(r3.status_code, 200)
+            self.assertEqual(call_counts["calls"], 6)
+
 
 if __name__ == "__main__":
     unittest.main()

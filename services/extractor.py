@@ -12,6 +12,7 @@ from services.quote_gate import QuoteGate
 from services.schemas import ExtractionResult, QuoteGateResult
 
 DEFAULT_EXTRACTOR_MAX_TOKENS = 4096
+DEFAULT_EXTRACTOR_SEED = 42
 _FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE | re.MULTILINE)
 
 
@@ -94,8 +95,13 @@ class QuoteLockedExtractor:
         self.quote_gate = quote_gate or QuoteGate()
         self.max_tokens = max_tokens
 
-    def extract(self, raw_client_text: str) -> ExtractionPipelineResult:
-        sanitized = self.input_guard.sanitize(raw_client_text)
+    def extract(
+        self,
+        raw_client_text: str,
+        *,
+        sanitized: SanitizedInput | None = None,
+    ) -> ExtractionPipelineResult:
+        sanitized_input = sanitized or self.input_guard.sanitize(raw_client_text)
 
         schema_hint = {
             "project_title": "Short project title",
@@ -155,9 +161,10 @@ class QuoteLockedExtractor:
             llm_response = self.provider.complete(
                 [
                     {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": sanitized.untrusted_block},
+                    {"role": "user", "content": sanitized_input.untrusted_block},
                 ],
-                temperature=0.1,
+                temperature=0.0,
+                seed=DEFAULT_EXTRACTOR_SEED,
                 max_tokens=self.max_tokens,
                 validator=_validate_response,
             )
@@ -171,11 +178,11 @@ class QuoteLockedExtractor:
             raise
 
         parsed = validated[0] if validated else _parse_extraction(llm_response.content)
-        gate_result = self.quote_gate.verify(parsed, sanitized.sanitized_text)
+        gate_result = self.quote_gate.verify(parsed, sanitized_input.sanitized_text)
         brief_markdown = render_brief_markdown(gate_result.extraction)
 
         return ExtractionPipelineResult(
-            sanitized=sanitized,
+            sanitized=sanitized_input,
             gate_result=gate_result,
             brief_markdown=brief_markdown,
             llm_response=llm_response,

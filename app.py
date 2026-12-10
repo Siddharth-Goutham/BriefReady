@@ -13,6 +13,11 @@ from services.input_guard import InputGuard, InputGuardError
 from services.llm_provider import LLMProvider, LLMProviderError
 from services.quote_gate import QuoteGate
 from services.schemas import ConfirmedItem, MissingItem, UnclearItem
+from services.scope_cache import (
+    ScopeCacheStore,
+    compute_extract_cache_key,
+    compute_forks_cache_key,
+)
 from services.share_store import ShareStore, resolve_sqlite_path
 
 
@@ -41,11 +46,15 @@ def create_app(
     )
     builder_graph = ParallelBuilderGraph(provider=provider)
     fork_engine = ForkEngine(top_n=3)
+    raw_db_url = str(app.config.get("DATABASE_URL", ""))
+    if test_config and test_config.get("TESTING") and "DATABASE_URL" not in test_config:
+        raw_db_url = "sqlite:///:memory:"
     db_path = resolve_sqlite_path(
-        str(app.config.get("DATABASE_URL", "")),
+        raw_db_url,
         Path(__file__).resolve().parent,
     )
     share_store = ShareStore(db_path=db_path)
+    scope_cache = ScopeCacheStore(db_path=db_path)
 
     app.extensions["llm_provider"] = provider
     app.extensions["input_guard"] = input_guard
@@ -54,6 +63,7 @@ def create_app(
     app.extensions["builder_graph"] = builder_graph
     app.extensions["fork_engine"] = fork_engine
     app.extensions["share_store"] = share_store
+    app.extensions["scope_cache"] = scope_cache
 
     @app.get("/")
     def workspace():
@@ -84,38 +94,71 @@ def create_app(
         if raw_message is None:
             raw_message = payload.get("prompt")
 
+        active_guard: InputGuard = app.extensions["input_guard"]
         active_extractor: QuoteLockedExtractor = app.extensions["extractor"]
+        active_provider: LLMProvider = app.extensions["llm_provider"]
+        active_cache: ScopeCacheStore = app.extensions["scope_cache"]
+        bypass_cache = bool(payload.get("bypass_cache") or payload.get("force_refresh"))
+
         try:
-            result = active_extractor.extract(raw_message)
+            guarded = active_guard.sanitize(raw_message)
+        except InputGuardError as exc:
+            return jsonify({"error": str(exc)}), 400
+
+        model_sig = f"{active_provider.primary.model}|{active_provider.fallback.model}"
+        cache_key = compute_extract_cache_key(
+            guarded.sanitized_text, model_signature=model_sig
+        )
+
+        if not bypass_cache:
+            cached = active_cache.get_extraction(cache_key)
+            if cached is not None:
+                return jsonify(
+                    {
+                        **cached,
+                        "sanitized_text": guarded.sanitized_text,
+                        "guard": {
+                            "original_length": guarded.original_length,
+                            "sanitized_length": guarded.sanitized_length,
+                            "emails_masked": guarded.emails_masked,
+                            "phones_masked": guarded.phones_masked,
+                        },
+                        "cached": True,
+                    }
+                )
+
+        try:
+            result = active_extractor.extract(raw_message, sanitized=guarded)
         except InputGuardError as exc:
             return jsonify({"error": str(exc)}), 400
         except (LLMProviderError, ExtractorError) as exc:
             return jsonify({"error": str(exc)}), 502
 
-        return jsonify(
-            {
-                "project_title": result.gate_result.extraction.project_title,
-                "brief_markdown": result.brief_markdown,
-                "sanitized_text": result.sanitized.sanitized_text,
-                "extraction": result.gate_result.extraction.model_dump(),
-                "quote_gate": {
-                    "verified_count": result.gate_result.verified_count,
-                    "downgraded_count": result.gate_result.downgraded_count,
-                    "rejected_count": result.gate_result.rejected_count,
-                    "events": [e.model_dump() for e in result.gate_result.events],
-                },
-                "guard": {
-                    "original_length": result.sanitized.original_length,
-                    "sanitized_length": result.sanitized.sanitized_length,
-                    "emails_masked": result.sanitized.emails_masked,
-                    "phones_masked": result.sanitized.phones_masked,
-                },
-                "provider": result.llm_response.provider,
-                "model": result.llm_response.model,
-                "fallback_used": result.llm_response.fallback_used,
-                "primary_error": result.llm_response.primary_error,
-            }
-        )
+        response_payload = {
+            "project_title": result.gate_result.extraction.project_title,
+            "brief_markdown": result.brief_markdown,
+            "sanitized_text": result.sanitized.sanitized_text,
+            "extraction": result.gate_result.extraction.model_dump(),
+            "quote_gate": {
+                "verified_count": result.gate_result.verified_count,
+                "downgraded_count": result.gate_result.downgraded_count,
+                "rejected_count": result.gate_result.rejected_count,
+                "events": [e.model_dump() for e in result.gate_result.events],
+            },
+            "guard": {
+                "original_length": result.sanitized.original_length,
+                "sanitized_length": result.sanitized.sanitized_length,
+                "emails_masked": result.sanitized.emails_masked,
+                "phones_masked": result.sanitized.phones_masked,
+            },
+            "provider": result.llm_response.provider,
+            "model": result.llm_response.model,
+            "fallback_used": result.llm_response.fallback_used,
+            "primary_error": result.llm_response.primary_error,
+            "cached": False,
+        }
+        active_cache.set_extraction(cache_key, response_payload)
+        return jsonify(response_payload)
 
     @app.post("/api/brief")
     def generate_brief():
@@ -209,6 +252,25 @@ def create_app(
 
         active_builders: ParallelBuilderGraph = app.extensions["builder_graph"]
         active_engine: ForkEngine = app.extensions["fork_engine"]
+        active_provider: LLMProvider = app.extensions["llm_provider"]
+        active_cache: ScopeCacheStore = app.extensions["scope_cache"]
+        bypass_cache = bool(payload.get("bypass_cache") or payload.get("force_refresh"))
+
+        model_sig = f"{active_provider.primary.model}|{active_provider.fallback.model}"
+        forks_cache_key = compute_forks_cache_key(
+            guarded.sanitized_text,
+            confirmed=[item.model_dump() for item in locked_confirmed],
+            unclear=[item.model_dump() for item in unclear],
+            missing=[item.model_dump() for item in missing],
+            hourly_rate=hourly_rate,
+            model_signature=model_sig,
+        )
+
+        if not bypass_cache:
+            cached_forks = active_cache.get_forks(forks_cache_key)
+            if cached_forks is not None:
+                return jsonify(cached_forks)
+
         try:
             builder_result = active_builders.run(
                 sanitized_text=guarded.sanitized_text,
@@ -234,7 +296,9 @@ def create_app(
                 missing=missing,
                 hourly_rate=hourly_rate,
             )
-        return jsonify(analysis.model_dump())
+        analysis_payload = analysis.model_dump()
+        active_cache.set_forks(forks_cache_key, analysis_payload)
+        return jsonify(analysis_payload)
 
     @app.post("/api/share")
     def create_share_link():

@@ -45,6 +45,21 @@ def _default_client_factory(base_url: str, api_key: str, timeout: float) -> Open
     return OpenAI(base_url=base_url, api_key=api_key, timeout=timeout)
 
 
+def _is_unsupported_seed_error(exc: Exception) -> bool:
+    text = str(exc).lower()
+    if "seed" not in text:
+        return False
+    return (
+        isinstance(exc, TypeError)
+        or "unknown" in text
+        or "unsupported" in text
+        or "unexpected" in text
+        or "extra_forbidden" in text
+        or "unrecognized" in text
+        or "invalid" in text
+    )
+
+
 def _is_transient_rate_limit(exc: Exception) -> bool:
     status_code = getattr(exc, "status_code", None)
     if status_code == 429:
@@ -123,14 +138,27 @@ class LLMProvider:
         messages: list[dict[str, str]],
         temperature: float,
         max_tokens: int,
+        seed: int | None = None,
     ) -> str:
         client = self._client_factory(endpoint.base_url, endpoint.api_key, self.timeout)
-        response = client.chat.completions.create(
-            model=endpoint.model,
-            messages=messages,
-            temperature=temperature,
-            max_tokens=max_tokens,
-        )
+        kwargs: dict[str, object] = {
+            "model": endpoint.model,
+            "messages": messages,
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+        }
+        if seed is not None:
+            kwargs["seed"] = seed
+
+        try:
+            response = client.chat.completions.create(**kwargs)
+        except Exception as exc:  # noqa: BLE001
+            if seed is not None and _is_unsupported_seed_error(exc):
+                kwargs.pop("seed", None)
+                response = client.chat.completions.create(**kwargs)
+            else:
+                raise
+
         choices = getattr(response, "choices", None) or []
         if not choices:
             raise ValueError(f"{endpoint.tier} provider returned no choices")
@@ -146,11 +174,14 @@ class LLMProvider:
         temperature: float,
         max_tokens: int,
         validator: Callable[[str], None] | None,
+        seed: int | None = None,
     ) -> str:
         attempts = 1 + self.rate_limit_retries
         for attempt in range(attempts):
             try:
-                content = self._invoke(endpoint, messages, temperature, max_tokens)
+                content = self._invoke(
+                    endpoint, messages, temperature, max_tokens, seed=seed
+                )
                 if validator is not None:
                     validator(content)
                 return content
@@ -177,6 +208,7 @@ class LLMProvider:
         temperature: float = 0.4,
         max_tokens: int = 2048,
         validator: Callable[[str], None] | None = None,
+        seed: int | None = None,
     ) -> LLMResponse:
         """Execute chat completion on primary, automatically falling back on failure."""
         errors: list[str] = []
@@ -185,7 +217,12 @@ class LLMProvider:
         if self.primary.is_configured:
             try:
                 content = self._invoke_with_retry(
-                    self.primary, messages, temperature, max_tokens, validator
+                    self.primary,
+                    messages,
+                    temperature,
+                    max_tokens,
+                    validator,
+                    seed=seed,
                 )
                 return LLMResponse(
                     content=content,
@@ -204,7 +241,12 @@ class LLMProvider:
         if self.fallback.is_configured:
             try:
                 content = self._invoke_with_retry(
-                    self.fallback, messages, temperature, max_tokens, validator
+                    self.fallback,
+                    messages,
+                    temperature,
+                    max_tokens,
+                    validator,
+                    seed=seed,
                 )
                 return LLMResponse(
                     content=content,

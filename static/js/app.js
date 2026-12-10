@@ -870,8 +870,9 @@
     return rawMessage;
   }
 
-  async function runForkAnalysis(extractionPayload) {
+  async function runForkAnalysis(extractionPayload, options = {}) {
     if (!extractionPayload || !extractionPayload.extraction) return;
+    const bypassCache = Boolean(options && options.bypassCache);
     els.forksErrorBox.hidden = true;
     els.forksEmpty.hidden = false;
     els.forksEmpty.textContent = "Comparing Lean, Typical, and Thorough builders for scope forks...";
@@ -887,6 +888,7 @@
           unclear: extractionPayload.extraction.unclear || [],
           missing: extractionPayload.extraction.missing || [],
           hourly_rate: getHourlyRate(),
+          bypass_cache: bypassCache,
         }),
       });
       const data = await response.json();
@@ -1203,13 +1205,13 @@
 
   els.refreshForksBtn.addEventListener("click", () => {
     if (lastExtraction) {
-      runForkAnalysis(lastExtraction);
+      runForkAnalysis(lastExtraction, { bypassCache: true });
     }
   });
 
   els.retryForksBtn.addEventListener("click", () => {
     if (lastExtraction) {
-      runForkAnalysis(lastExtraction);
+      runForkAnalysis(lastExtraction, { bypassCache: true });
     }
   });
 
