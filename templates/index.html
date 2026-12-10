@@ -1,0 +1,103 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="page-shell">
+  <header class="topbar">
+    <div class="brand-group">
+      <h1 class="brand-title">{{ app_name }}</h1>
+      <span class="brand-subtitle">Client Scoping Workspace</span>
+    </div>
+
+    <div class="topbar-meta">
+      <button type="button" id="health-btn" class="status-tag" title="Check /health status">
+        API: Checking...
+      </button>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <section class="card card-input" aria-label="Client Project Message">
+      <div class="card-header">
+        <div>
+          <span class="step-tag">Step 1</span>
+          <h2 class="card-title">Client Project Message</h2>
+          <p class="card-description">
+            Paste an unstructured client email, chat thread, or call notes to turn it into a clear brief.
+          </p>
+        </div>
+        <button type="button" id="load-sample-btn" class="btn btn-subtle">Use Sample</button>
+      </div>
+
+      <label class="field-group" for="client-message">
+        <span class="sr-only">Client project message</span>
+        <textarea
+          id="client-message"
+          class="textarea textarea-source"
+          rows="12"
+          placeholder="Example: Hey! Need a refreshed marketing site before Q3—probably 5 pages, blog, maybe a booking form. Budget is tight so let's keep Phase 1 simple..."
+        ></textarea>
+      </label>
+
+      <div class="action-row">
+        <button type="button" id="generate-btn" class="btn btn-primary">Generate Brief</button>
+        <button type="button" id="clear-btn" class="btn btn-subtle">Clear</button>
+      </div>
+    </section>
+
+    <section class="card card-output" aria-label="Generated Scope Brief">
+      <div class="card-header">
+        <div>
+          <span class="step-tag">Step 2</span>
+          <h2 class="card-title">Scope Brief</h2>
+          <p class="card-description">
+            Review, edit, or refine the structured brief before sharing with your client or team.
+          </p>
+        </div>
+        <div class="header-badges">
+          <span id="provider-tag" class="mono-tag" hidden></span>
+          <button type="button" id="copy-brief-btn" class="btn btn-subtle">Copy Brief</button>
+        </div>
+      </div>
+
+      <label class="field-group" for="brief-title">
+        <span class="field-label">Project Title</span>
+        <input
+          type="text"
+          id="brief-title"
+          class="input"
+          placeholder="Client brief title"
+        />
+      </label>
+
+      <label class="field-group" for="brief-content">
+        <span class="field-label">Brief Draft</span>
+        <textarea
+          id="brief-content"
+          class="textarea textarea-brief"
+          rows="12"
+          placeholder="Your structured brief will appear here. You can also edit it directly."
+        ></textarea>
+      </label>
+
+      <div class="refine-box">
+        <label class="field-group" for="refine-instruction">
+          <span class="field-label">Refine Brief (Optional)</span>
+        </label>
+        <div class="refine-row">
+          <input
+            type="text"
+            id="refine-instruction"
+            class="input"
+            placeholder="e.g., Tighten scope to a 2-week MVP or clarify deliverables"
+          />
+          <button type="button" id="refine-btn" class="btn btn-secondary">Refine</button>
+        </div>
+      </div>
+
+      <div id="status-banner" class="status-banner" aria-live="polite">
+        Ready. Paste a client message and click Generate Brief.
+      </div>
+    </section>
+  </main>
+</div>
+{% endblock %}

@@ -1,0 +1,190 @@
+from __future__ import annotations
+
+import logging
+import os
+from dataclasses import dataclass
+from typing import Callable
+
+from openai import OpenAI
+
+logger = logging.getLogger(__name__)
+
+
+class LLMProviderError(RuntimeError):
+    """Raised when both primary and fallback LLM providers fail or are unconfigured."""
+
+
+@dataclass(frozen=True)
+class ProviderEndpoint:
+    """Configuration for a single OpenAI-compatible LLM endpoint."""
+
+    tier: str
+    base_url: str
+    api_key: str
+    model: str
+
+    @property
+    def is_configured(self) -> bool:
+        return bool(self.base_url and self.api_key and self.model)
+
+
+@dataclass(frozen=True)
+class LLMResponse:
+    """Normalized completion result returned by the provider adapter."""
+
+    content: str
+    provider: str
+    model: str
+    fallback_used: bool = False
+    primary_error: str | None = None
+
+
+def _default_client_factory(base_url: str, api_key: str, timeout: float) -> OpenAI:
+    return OpenAI(base_url=base_url, api_key=api_key, timeout=timeout)
+
+
+class LLMProvider:
+    """OpenAI-compatible client adapter with automatic primary-to-fallback failover."""
+
+    def __init__(
+        self,
+        primary: ProviderEndpoint,
+        fallback: ProviderEndpoint,
+        timeout: float = 30.0,
+        client_factory: Callable[[str, str, float], OpenAI] | None = None,
+    ) -> None:
+        self.primary = primary
+        self.fallback = fallback
+        self.timeout = timeout
+        self._client_factory = client_factory or _default_client_factory
+
+    @classmethod
+    def from_env(
+        cls,
+        timeout: float | None = None,
+        client_factory: Callable[[str, str, float], OpenAI] | None = None,
+    ) -> "LLMProvider":
+        """Build an LLMProvider directly from environment variables."""
+        resolved_timeout = (
+            timeout
+            if timeout is not None
+            else float(os.getenv("LLM_TIMEOUT_SECONDS", "30"))
+        )
+        primary = ProviderEndpoint(
+            tier="primary",
+            base_url=os.getenv("PRIMARY_LLM_BASE_URL", "").strip(),
+            api_key=os.getenv("PRIMARY_LLM_API_KEY", "").strip(),
+            model=os.getenv("PRIMARY_LLM_MODEL", "").strip(),
+        )
+        fallback = ProviderEndpoint(
+            tier="fallback",
+            base_url=os.getenv("FALLBACK_LLM_BASE_URL", "").strip(),
+            api_key=os.getenv("FALLBACK_LLM_API_KEY", "").strip(),
+            model=os.getenv("FALLBACK_LLM_MODEL", "").strip(),
+        )
+        return cls(
+            primary=primary,
+            fallback=fallback,
+            timeout=resolved_timeout,
+            client_factory=client_factory,
+        )
+
+    def _invoke(
+        self,
+        endpoint: ProviderEndpoint,
+        messages: list[dict[str, str]],
+        temperature: float,
+        max_tokens: int,
+    ) -> str:
+        client = self._client_factory(endpoint.base_url, endpoint.api_key, self.timeout)
+        response = client.chat.completions.create(
+            model=endpoint.model,
+            messages=messages,
+            temperature=temperature,
+            max_tokens=max_tokens,
+        )
+        choices = getattr(response, "choices", None) or []
+        if not choices:
+            raise ValueError(f"{endpoint.tier} provider returned no choices")
+        content = getattr(choices[0].message, "content", None)
+        if not content or not content.strip():
+            raise ValueError(f"{endpoint.tier} provider returned empty content")
+        return content.strip()
+
+    def complete(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        temperature: float = 0.4,
+        max_tokens: int = 1200,
+    ) -> LLMResponse:
+        """Execute chat completion on primary, automatically falling back on failure."""
+        errors: list[str] = []
+        primary_error: str | None = None
+
+        if self.primary.is_configured:
+            try:
+                content = self._invoke(self.primary, messages, temperature, max_tokens)
+                return LLMResponse(
+                    content=content,
+                    provider="primary",
+                    model=self.primary.model,
+                    fallback_used=False,
+                )
+            except Exception as exc:  # noqa: BLE001 - intentional broad catch for provider failover
+                primary_error = f"{type(exc).__name__}: {exc}"
+                errors.append(f"primary ({self.primary.model}): {primary_error}")
+                logger.warning("Primary LLM failed (%s); attempting fallback.", primary_error)
+        else:
+            primary_error = "Primary provider is not configured."
+            errors.append(primary_error)
+
+        if self.fallback.is_configured:
+            try:
+                content = self._invoke(self.fallback, messages, temperature, max_tokens)
+                return LLMResponse(
+                    content=content,
+                    provider="fallback",
+                    model=self.fallback.model,
+                    fallback_used=True,
+                    primary_error=primary_error,
+                )
+            except Exception as exc:  # noqa: BLE001
+                fallback_error = f"{type(exc).__name__}: {exc}"
+                errors.append(f"fallback ({self.fallback.model}): {fallback_error}")
+                logger.error("Fallback LLM failed (%s).", fallback_error)
+        else:
+            errors.append("Fallback provider is not configured.")
+
+        raise LLMProviderError("; ".join(errors))
+
+    def generate_brief(
+        self,
+        prompt: str,
+        *,
+        parent_content: str | None = None,
+        branch_label: str | None = None,
+    ) -> LLMResponse:
+        """Generate a root brief or a forked variation from an existing parent brief."""
+        system_prompt = (
+            "You are BriefReady, a concise technical and product brief writer. "
+            "Produce clear, structured plain-text/Markdown briefs with sections: "
+            "Objective, Scope, Key Decisions, and Next Steps. Keep output tight and scannable."
+        )
+        if parent_content:
+            user_content = (
+                f"Create a forked variation of the brief below.\n"
+                f"Branch label: {branch_label or 'Alternative Fork'}\n"
+                f"Fork instruction: {prompt}\n\n"
+                f"Parent brief:\n{parent_content}"
+            )
+        else:
+            user_content = f"Draft a concise project brief for:\n{prompt}"
+
+        return self.complete(
+            [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_content},
+            ]
+        )
+
