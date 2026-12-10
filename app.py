@@ -79,6 +79,7 @@ def create_app(
             {
                 "project_title": result.gate_result.extraction.project_title,
                 "brief_markdown": result.brief_markdown,
+                "sanitized_text": result.sanitized.sanitized_text,
                 "extraction": result.gate_result.extraction.model_dump(),
                 "quote_gate": {
                     "verified_count": result.gate_result.verified_count,

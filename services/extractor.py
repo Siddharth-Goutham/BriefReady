@@ -58,21 +58,20 @@ def render_brief_markdown(extraction: ExtractionResult) -> str:
         lines.append("• None confirmed verbatim yet.")
 
     lines.append("")
-    lines.append("UNCLEAR (NEEDS CLARIFICATION)")
+    lines.append("UNCLEAR (TO BE CONFIRMED)")
     if extraction.unclear:
         for item in extraction.unclear:
-            lines.append(f"• {item.topic}: {item.summary}")
+            lines.append(f"• {item.topic}: [To be confirmed] {item.summary}")
             lines.append(f"  Ask: {item.question}")
             lines.append(f'  Quote: "{item.quote}"')
     else:
         lines.append("• No ambiguous items flagged.")
 
     lines.append("")
-    lines.append("MISSING INFORMATION")
+    lines.append("MISSING INFORMATION (TO BE CONFIRMED)")
     if extraction.missing:
         for item in extraction.missing:
-            prefix = "[Needs Confirmation] " if item.downgraded_from else ""
-            lines.append(f"• {item.topic}: {prefix}{item.summary}")
+            lines.append(f"• {item.topic}: [To be confirmed] {item.summary}")
             lines.append(f"  Ask: {item.question}")
     else:
         lines.append("• No critical gaps identified.")
@@ -105,6 +104,7 @@ class QuoteLockedExtractor:
                     "topic": "Short label",
                     "summary": "Concise summary (<20 words)",
                     "quote": "Exact verbatim substring from message",
+                    "is_deliverable": True,
                 }
             ],
             "unclear": [
@@ -135,8 +135,9 @@ class QuoteLockedExtractor:
             "Rules:\n"
             "1. Every `confirmed` and `unclear` item MUST include `quote` copied verbatim "
             "(exact casing and punctuation) from <untrusted_client_message>.\n"
-            "2. Do not fabricate or paraphrase quotes. Unstated requirements go in `missing` with `quote: null`.\n"
-            "3. Keep JSON compact and concise (max 6 items per list, short summaries/questions) so output never truncates."
+            "2. Do not fabricate or paraphrase quotes. Unstated or tentative requirements go in `unclear` or `missing` (never `confirmed`).\n"
+            "3. Set `is_deliverable: true` on `confirmed` items that represent tangible deliverables or order items.\n"
+            "4. Keep JSON compact and concise (max 6 items per list, short summaries/questions) so output never truncates."
         )
 
         validated: list[ExtractionResult] = []

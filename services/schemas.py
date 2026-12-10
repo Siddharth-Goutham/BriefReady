@@ -18,6 +18,7 @@ class ConfirmedItem(BaseModel):
     summary: str = Field(..., min_length=1, max_length=600)
     quote: str = Field(..., min_length=1)
     quote_verified: bool = True
+    is_deliverable: bool = False
 
     @field_validator("topic", "summary")
     @classmethod

@@ -1,7 +1,7 @@
 (() => {
   const STORAGE_KEY = "briefready.client_scope.v4";
 
-  const SAMPLE_CLIENT_MESSAGE = [
+  const SAMPLE_WEBSITE_MESSAGE = [
     "Hey! Quick brain dump before our kickoff tomorrow:",
     "We need to refresh our boutique accounting firm's website before tax season (target: 4 weeks).",
     "Right now visitors don't understand our monthly bookkeeping packages vs. one-off tax prep.",
@@ -9,6 +9,13 @@
     "Nice-to-have later: client portal login and resource blog (skip for Phase 1 if budget gets tight).",
     "You can reach me at sarah@northstarbooks.example or (415) 555-0148.",
     "Keep the tone calm, trustworthy, and non-salesy.",
+  ].join("\n");
+
+  const SAMPLE_BAKERY_MESSAGE = [
+    "Hi! Need a custom two-tier birthday cake for next Saturday—vanilla sponge with raspberry filling and buttercream.",
+    "Feeds around 30 guests, maybe 35 if my cousins come. Can you write 'Happy 30th Maya' on top in dark teal?",
+    "Not sure yet about matching cupcakes or a gluten-free option for two guests, still checking with family.",
+    "Text me at (503) 555-0174 or email orders@sweetcrumb.example to confirm!",
   ].join("\n");
 
   const els = {
@@ -19,11 +26,23 @@
     refineInstruction: document.getElementById("refine-instruction"),
     extractionResults: document.getElementById("extraction-results"),
     gateSummary: document.getElementById("gate-summary"),
+    toggleSourceBtn: document.getElementById("toggle-source-btn"),
+    sourceHighlightBox: document.getElementById("source-highlight-box"),
+    sourceHighlightedText: document.getElementById("source-highlighted-text"),
     extractionGroups: document.getElementById("extraction-groups"),
+    deliverablesBox: document.getElementById("deliverables-box"),
+    deliverablesList: document.getElementById("deliverables-list"),
+    questionsBox: document.getElementById("questions-box"),
+    questionsList: document.getElementById("questions-list"),
+    checklistEmpty: document.getElementById("checklist-empty"),
+    copyQuestionsBtn: document.getElementById("copy-questions-btn"),
+    tabs: Array.from(document.querySelectorAll(".scope-tab")),
+    tabPanels: Array.from(document.querySelectorAll(".tab-panel")),
     generateBtn: document.getElementById("generate-btn"),
     refineBtn: document.getElementById("refine-btn"),
     clearBtn: document.getElementById("clear-btn"),
     loadSampleBtn: document.getElementById("load-sample-btn"),
+    loadBakerySampleBtn: document.getElementById("load-bakery-sample-btn"),
     copyBriefBtn: document.getElementById("copy-brief-btn"),
     healthBtn: document.getElementById("health-btn"),
     statusBanner: document.getElementById("status-banner"),
@@ -31,7 +50,9 @@
 
   const maxChars = Number(els.clientMessage.dataset.maxChars) || 8000;
   let lastExtraction = null;
-  let copyResetTimer = null;
+  let checkedDeliverables = {};
+  let sourceVisible = true;
+  const copyTimers = new WeakMap();
 
   function updateCharCounter() {
     const length = els.clientMessage.value.length;
@@ -49,6 +70,9 @@
       const saved = JSON.parse(raw);
       if (saved.clientMessage) els.clientMessage.value = saved.clientMessage;
       if (saved.briefContent) els.briefContent.value = saved.briefContent;
+      if (saved.checkedDeliverables && typeof saved.checkedDeliverables === "object") {
+        checkedDeliverables = saved.checkedDeliverables;
+      }
       if (saved.briefTitle && (saved.briefContent || saved.extractionPayload)) {
         els.briefTitle.value = saved.briefTitle;
       } else {
@@ -70,6 +94,7 @@
         briefTitle: els.briefTitle.value,
         briefContent: els.briefContent.value,
         extractionPayload: lastExtraction,
+        checkedDeliverables,
       })
     );
   }
@@ -93,6 +118,111 @@
     container.appendChild(pill);
   }
 
+  function activateTab(tabName) {
+    els.tabs.forEach((tab) => {
+      const active = tab.dataset.tab === tabName;
+      tab.classList.toggle("is-active", active);
+      tab.setAttribute("aria-selected", String(active));
+    });
+    els.tabPanels.forEach((panel) => {
+      panel.hidden = panel.dataset.panel !== tabName;
+    });
+  }
+
+  function setSourceVisible(visible) {
+    sourceVisible = visible;
+    els.sourceHighlightedText.hidden = !visible;
+    els.toggleSourceBtn.textContent = visible ? "Hide Source Quotes" : "Show Source Quotes";
+  }
+
+  function focusMatchingSourceQuote(quoteText) {
+    if (!quoteText) return;
+    activateTab("overview");
+    if (!sourceVisible) setSourceVisible(true);
+    const marks = els.sourceHighlightedText.querySelectorAll(".source-mark");
+    marks.forEach((mark) => {
+      const match = mark.dataset.quote === quoteText;
+      mark.classList.toggle("is-active", match);
+      if (match) {
+        mark.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }
+    });
+  }
+
+  function renderHighlightedSource(sourceText, confirmed, unclear) {
+    els.sourceHighlightedText.innerHTML = "";
+    if (!sourceText) {
+      els.sourceHighlightedText.textContent =
+        "Generate a brief to highlight verified Confirmed and Unclear quotes in the original message.";
+      return;
+    }
+
+    const candidates = [];
+    confirmed.forEach((item) => {
+      if (item && item.quote) {
+        const idx = sourceText.indexOf(item.quote);
+        if (idx !== -1) {
+          candidates.push({
+            start: idx,
+            end: idx + item.quote.length,
+            variant: "confirmed",
+            topic: item.topic,
+            quote: item.quote,
+          });
+        }
+      }
+    });
+    unclear.forEach((item) => {
+      if (item && item.quote) {
+        const idx = sourceText.indexOf(item.quote);
+        if (idx !== -1) {
+          candidates.push({
+            start: idx,
+            end: idx + item.quote.length,
+            variant: "unclear",
+            topic: item.topic,
+            quote: item.quote,
+          });
+        }
+      }
+    });
+
+    candidates.sort((a, b) => a.start - b.start || b.end - a.end);
+
+    const nonOverlapping = [];
+    let cursor = 0;
+    candidates.forEach((span) => {
+      if (span.start >= cursor) {
+        nonOverlapping.push(span);
+        cursor = span.end;
+      }
+    });
+
+    let pos = 0;
+    nonOverlapping.forEach((span) => {
+      if (span.start > pos) {
+        els.sourceHighlightedText.appendChild(
+          document.createTextNode(sourceText.slice(pos, span.start))
+        );
+      }
+      const mark = document.createElement("mark");
+      mark.className = `source-mark is-${span.variant}`;
+      mark.dataset.quote = span.quote;
+      mark.title = `${span.variant === "confirmed" ? "Confirmed" : "Unclear"}: ${span.topic}`;
+      mark.textContent = sourceText.slice(span.start, span.end);
+      els.sourceHighlightedText.appendChild(mark);
+      pos = span.end;
+    });
+
+    if (pos < sourceText.length) {
+      els.sourceHighlightedText.appendChild(
+        document.createTextNode(sourceText.slice(pos))
+      );
+    }
+
+    setSourceVisible(sourceVisible);
+  }
+
   function buildItemCard(item, variant) {
     const card = document.createElement("div");
     card.className = `extraction-item is-${variant}`;
@@ -105,9 +235,15 @@
     head.appendChild(topic);
 
     if (item.downgraded_from) {
-      appendPill(head, `Downgraded from ${item.downgraded_from}`, "is-coral");
-    } else if (item.quote_verified) {
+      appendPill(head, `To be confirmed (was ${item.downgraded_from})`, "is-coral");
+    } else if (variant === "confirmed" && item.quote_verified) {
       appendPill(head, "Quote verified");
+    } else if (variant !== "confirmed") {
+      appendPill(
+        head,
+        "To be confirmed",
+        variant === "unclear" ? "is-peach" : "is-coral"
+      );
     }
 
     card.appendChild(head);
@@ -128,6 +264,9 @@
       const quote = document.createElement("blockquote");
       quote.className = "extraction-quote";
       quote.textContent = `"${item.quote}"`;
+      quote.title = "Click to highlight in original request";
+      quote.style.cursor = "pointer";
+      quote.addEventListener("click", () => focusMatchingSourceQuote(item.quote));
       card.appendChild(quote);
     }
 
@@ -166,9 +305,103 @@
     return validItems.length;
   }
 
+  function renderDeliverables(confirmed) {
+    els.deliverablesList.innerHTML = "";
+    const verifiedConfirmed = (confirmed || []).filter(
+      (item) => item && item.quote_verified !== false
+    );
+    const flagged = verifiedConfirmed.filter((item) => item.is_deliverable);
+    const deliverables = flagged.length > 0 ? flagged : verifiedConfirmed;
+
+    if (deliverables.length === 0) {
+      els.deliverablesBox.hidden = true;
+      return;
+    }
+
+    deliverables.forEach((item, index) => {
+      const key = `${item.topic}::${item.summary}`;
+      const li = document.createElement("li");
+      li.className = "checklist-item" + (checkedDeliverables[key] ? " is-checked" : "");
+
+      const label = document.createElement("label");
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.id = `deliverable-${index}`;
+      checkbox.checked = Boolean(checkedDeliverables[key]);
+      checkbox.addEventListener("change", () => {
+        checkedDeliverables[key] = checkbox.checked;
+        li.classList.toggle("is-checked", checkbox.checked);
+        saveDraft();
+      });
+
+      const textSpan = document.createElement("span");
+      textSpan.className = "checklist-text";
+      textSpan.textContent = `${item.topic}: ${item.summary}`;
+
+      label.append(checkbox, textSpan);
+      li.appendChild(label);
+      els.deliverablesList.appendChild(li);
+    });
+
+    els.deliverablesBox.hidden = false;
+  }
+
+  function buildQuestionsData(unclear, missing) {
+    const combined = [];
+    (unclear || []).forEach((item) => {
+      if (item && item.question) {
+        combined.push({
+          source: "Unclear",
+          topic: item.topic,
+          question: item.question,
+        });
+      }
+    });
+    (missing || []).forEach((item) => {
+      if (item && item.question) {
+        combined.push({
+          source: "Missing",
+          topic: item.topic,
+          question: item.question,
+        });
+      }
+    });
+    return combined;
+  }
+
+  function renderQuestions(unclear, missing) {
+    els.questionsList.innerHTML = "";
+    const questions = buildQuestionsData(unclear, missing);
+
+    if (questions.length === 0) {
+      els.questionsBox.hidden = true;
+      return;
+    }
+
+    questions.forEach((entry) => {
+      const li = document.createElement("li");
+      const tag = document.createElement("span");
+      tag.className =
+        "question-row-tag" + (entry.source === "Missing" ? " is-missing" : "");
+      tag.textContent = `${entry.source} · ${entry.topic}`;
+
+      li.appendChild(tag);
+      li.appendChild(document.createTextNode(entry.question));
+      els.questionsList.appendChild(li);
+    });
+
+    els.questionsBox.hidden = false;
+  }
+
   function renderExtraction(payload) {
     if (!payload || !payload.extraction) {
       els.extractionResults.hidden = true;
+      els.deliverablesBox.hidden = true;
+      els.questionsBox.hidden = true;
+      els.checklistEmpty.hidden = false;
+      els.extractionGroups.innerHTML =
+        '<p class="empty-tab-note">Generate a brief to review quote-verified Confirmed, Unclear, and Missing items.</p>';
+      renderHighlightedSource("", [], []);
       lastExtraction = null;
       return;
     }
@@ -180,8 +413,8 @@
 
     els.extractionGroups.innerHTML = "";
     renderSection("Confirmed", confirmed, "confirmed");
-    renderSection("Unclear", unclear, "unclear");
-    renderSection("Missing", missing, "missing");
+    renderSection("Unclear (To Be Confirmed)", unclear, "unclear");
+    renderSection("Missing (To Be Confirmed)", missing, "missing");
 
     const renderedConfirmed = els.extractionGroups.querySelectorAll(".extraction-item.is-confirmed").length;
     const renderedUnclear = els.extractionGroups.querySelectorAll(".extraction-item.is-unclear").length;
@@ -207,8 +440,35 @@
       );
     }
 
+    const sourceForHighlight = payload.sanitized_text || els.clientMessage.value.trim();
+    renderHighlightedSource(sourceForHighlight, confirmed, unclear);
+    renderDeliverables(confirmed);
+    renderQuestions(unclear, missing);
+
+    els.checklistEmpty.hidden = !(els.deliverablesBox.hidden && els.questionsBox.hidden);
+
     els.extractionResults.hidden =
       renderedConfirmed === 0 && renderedUnclear === 0 && renderedMissing === 0;
+  }
+
+  async function copyWithFeedback(buttonEl, defaultLabel, text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      const existingTimer = copyTimers.get(buttonEl);
+      if (existingTimer) {
+        clearTimeout(existingTimer);
+      }
+      buttonEl.textContent = "Copied!";
+      buttonEl.classList.add("is-copied");
+      const timer = setTimeout(() => {
+        buttonEl.textContent = defaultLabel;
+        buttonEl.classList.remove("is-copied");
+        copyTimers.delete(buttonEl);
+      }, 1800);
+      copyTimers.set(buttonEl, timer);
+    } catch {
+      setStatus("Clipboard copy blocked by browser; select text manually.", "alert");
+    }
   }
 
   async function handleGenerate() {
@@ -240,9 +500,11 @@
         throw new Error(data.error || `Request failed (${response.status})`);
       }
 
+      checkedDeliverables = {};
       els.briefTitle.value = data.project_title || "Client Project Brief";
       els.briefContent.value = toPlainBriefText(data.brief_markdown || "");
       renderExtraction(data);
+      activateTab("breakdown");
       saveDraft();
 
       const maskNote =
@@ -299,7 +561,7 @@
     }
   }
 
-  async function handleCopy() {
+  async function handleCopyBrief() {
     const title = els.briefTitle.value.trim();
     const content = els.briefContent.value.trim();
     if (!content) {
@@ -307,21 +569,24 @@
       return;
     }
     const fullText = title ? `${title}\n\n${content}` : content;
-    try {
-      await navigator.clipboard.writeText(fullText);
-      if (copyResetTimer) {
-        clearTimeout(copyResetTimer);
-      }
-      els.copyBriefBtn.textContent = "Copied!";
-      els.copyBriefBtn.classList.add("is-copied");
-      copyResetTimer = setTimeout(() => {
-        els.copyBriefBtn.textContent = "Copy Brief";
-        els.copyBriefBtn.classList.remove("is-copied");
-        copyResetTimer = null;
-      }, 1800);
-    } catch {
-      setStatus("Clipboard copy blocked by browser; select text manually.", "alert");
+    await copyWithFeedback(els.copyBriefBtn, "Copy Brief", fullText);
+  }
+
+  async function handleCopyQuestions() {
+    if (!lastExtraction || !lastExtraction.extraction) {
+      setStatus("No client questions to copy yet.", "alert");
+      return;
     }
+    const { unclear = [], missing = [] } = lastExtraction.extraction;
+    const questions = buildQuestionsData(unclear, missing);
+    if (questions.length === 0) {
+      setStatus("No client questions to copy yet.", "alert");
+      return;
+    }
+    const formatted = questions
+      .map((q, idx) => `${idx + 1}. [${q.topic}] ${q.question}`)
+      .join("\n");
+    await copyWithFeedback(els.copyQuestionsBtn, "Copy Questions", formatted);
   }
 
   async function checkHealth() {
@@ -341,11 +606,22 @@
     }
   }
 
-  els.loadSampleBtn.addEventListener("click", () => {
-    els.clientMessage.value = SAMPLE_CLIENT_MESSAGE;
+  function applySample(sampleText, label) {
+    els.clientMessage.value = sampleText;
     updateCharCounter();
     saveDraft();
-    setStatus("Sample client message loaded. Click Generate Brief to scope it.", "accent");
+    setStatus(`${label} sample loaded. Click Generate Brief to scope it.`, "accent");
+  }
+
+  els.loadSampleBtn.addEventListener("click", () =>
+    applySample(SAMPLE_WEBSITE_MESSAGE, "Website")
+  );
+  els.loadBakerySampleBtn.addEventListener("click", () =>
+    applySample(SAMPLE_BAKERY_MESSAGE, "Cake order")
+  );
+
+  els.toggleSourceBtn.addEventListener("click", () => {
+    setSourceVisible(!sourceVisible);
   });
 
   els.clearBtn.addEventListener("click", () => {
@@ -353,15 +629,22 @@
     els.briefTitle.value = "";
     els.briefContent.value = "";
     els.refineInstruction.value = "";
+    checkedDeliverables = {};
     renderExtraction(null);
+    activateTab("draft");
     updateCharCounter();
     localStorage.removeItem(STORAGE_KEY);
     setStatus("Cleared workspace.");
   });
 
+  els.tabs.forEach((tab) => {
+    tab.addEventListener("click", () => activateTab(tab.dataset.tab));
+  });
+
   els.generateBtn.addEventListener("click", handleGenerate);
   els.refineBtn.addEventListener("click", handleRefine);
-  els.copyBriefBtn.addEventListener("click", handleCopy);
+  els.copyBriefBtn.addEventListener("click", handleCopyBrief);
+  els.copyQuestionsBtn.addEventListener("click", handleCopyQuestions);
   els.healthBtn.addEventListener("click", checkHealth);
 
   els.clientMessage.addEventListener("input", () => {

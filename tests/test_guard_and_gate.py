@@ -404,8 +404,73 @@ class TestExtractionEndpoints(unittest.TestCase):
         brief = resp.get_json()["brief_markdown"]
         self.assertIn("CONFIRMED SCOPE", brief)
         self.assertIn("• Timeline: Target launch in 4 weeks.", brief)
+        self.assertIn("UNCLEAR (TO BE CONFIRMED)", brief)
+        self.assertIn("MISSING INFORMATION (TO BE CONFIRMED)", brief)
+        self.assertIn("[To be confirmed]", brief)
         self.assertNotIn("##", brief)
         self.assertNotIn("**", brief)
+
+    def test_review_experience_elements_and_sanitized_source_returned(self):
+        valid_json = json.dumps(
+            {
+                "project_title": "Maya's 30th Birthday Cake",
+                "confirmed": [
+                    {
+                        "topic": "Cake Flavor",
+                        "summary": "Two-tier vanilla sponge with raspberry filling.",
+                        "quote": "two-tier birthday cake",
+                        "is_deliverable": True,
+                    }
+                ],
+                "unclear": [
+                    {
+                        "topic": "Guest Count",
+                        "summary": "Between 30 and 35 guests.",
+                        "question": "Is the final count 30 or 35 guests?",
+                        "quote": "30 guests, maybe 35",
+                    }
+                ],
+                "missing": [
+                    {
+                        "topic": "Pickup Time",
+                        "summary": "No pickup or delivery window given.",
+                        "question": "What time do you need the cake ready?",
+                        "quote": None,
+                    }
+                ],
+            }
+        )
+        provider = LLMProvider(
+            primary=ProviderEndpoint("primary", "https://p/v1", "k1", "m1"),
+            fallback=ProviderEndpoint("fallback", "", "", ""),
+            client_factory=lambda *_: _CapturingClient(valid_json, []),
+        )
+        app = create_app({"TESTING": True}, llm_provider=provider)
+        client = app.test_client()
+
+        html = client.get("/").get_data(as_text=True)
+        self.assertIn("load-bakery-sample-btn", html)
+        self.assertIn("Sample: Cake Order", html)
+        self.assertIn("source-highlight-box", html)
+        self.assertIn("deliverables-box", html)
+        self.assertIn("questions-box", html)
+        self.assertIn("copy-questions-btn", html)
+        self.assertIn('data-tab="overview"', html)
+        self.assertIn('data-tab="breakdown"', html)
+        self.assertIn('data-tab="checklist"', html)
+        self.assertIn('data-tab="draft"', html)
+
+        resp = client.post(
+            "/api/extract",
+            json={
+                "message": "Need a two-tier birthday cake for 30 guests, maybe 35. Email baker@cake.example."
+            },
+        )
+        self.assertEqual(resp.status_code, 200)
+        data = resp.get_json()
+        self.assertIn("[EMAIL_REDACTED]", data["sanitized_text"])
+        self.assertNotIn("baker@cake.example", data["sanitized_text"])
+        self.assertTrue(data["extraction"]["confirmed"][0]["is_deliverable"])
 
 
 if __name__ == "__main__":

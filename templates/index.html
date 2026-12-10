@@ -26,7 +26,14 @@
               Paste a client email, chat thread, or call notes to extract a brief.
             </p>
           </div>
-          <button type="button" id="load-sample-btn" class="btn btn-subtle">Use Sample</button>
+          <div class="sample-actions">
+            <button type="button" id="load-sample-btn" class="btn btn-subtle btn-compact">
+              Sample: Website
+            </button>
+            <button type="button" id="load-bakery-sample-btn" class="btn btn-subtle btn-compact">
+              Sample: Cake Order
+            </button>
+          </div>
         </div>
 
         <label class="field-group" for="client-message">
@@ -62,51 +69,119 @@
           <span class="step-tag">Step 2</span>
           <h2 class="card-title">Scope Brief</h2>
           <p class="card-description">
-            Review quote-verified scope items, refine the draft, or copy it for your client.
+            Review verified scope, follow-up questions, and your editable brief draft.
           </p>
         </div>
-        <button type="button" id="copy-brief-btn" class="btn btn-subtle">Copy Brief</button>
+        <button type="button" id="copy-brief-btn" class="btn btn-subtle btn-compact">Copy Brief</button>
       </div>
 
-      <label class="field-group" for="brief-title">
+      <label class="field-group field-title-row" for="brief-title">
         <span class="field-label">Project Title</span>
         <input
           type="text"
           id="brief-title"
-          class="input"
+          class="input input-compact"
           value=""
           placeholder="Accounting Firm Website Refresh"
         />
       </label>
 
-      <div id="extraction-results" class="extraction-results" hidden>
+      <div id="extraction-results" class="gate-summary-bar" hidden>
         <div id="gate-summary" class="gate-summary"></div>
-        <div id="extraction-groups" class="extraction-groups"></div>
       </div>
 
-      <label class="field-group" for="brief-content">
-        <span class="field-label">Brief Draft</span>
-        <textarea
-          id="brief-content"
-          class="textarea textarea-brief"
-          rows="10"
-          placeholder="Your quote-locked brief will appear here. You can also edit it directly."
-        ></textarea>
-      </label>
+      <div class="scope-tabs" role="tablist" aria-label="Scope Brief Sections">
+        <button type="button" class="scope-tab" role="tab" data-tab="overview" aria-selected="false">
+          Overview &amp; Quotes
+        </button>
+        <button type="button" class="scope-tab" role="tab" data-tab="breakdown" aria-selected="false">
+          Confirmed / Unclear / Missing
+        </button>
+        <button type="button" class="scope-tab" role="tab" data-tab="checklist" aria-selected="false">
+          Checklist &amp; Questions
+        </button>
+        <button type="button" class="scope-tab is-active" role="tab" data-tab="draft" aria-selected="true">
+          Brief Draft
+        </button>
+      </div>
 
-      <div class="refine-box">
-        <label class="field-group" for="refine-instruction">
-          <span class="field-label">Refine Brief (Optional)</span>
-        </label>
-        <div class="refine-row">
-          <input
-            type="text"
-            id="refine-instruction"
-            class="input"
-            placeholder="e.g., Tighten scope to a 2-week MVP or clarify deliverables"
-          />
-          <button type="button" id="refine-btn" class="btn btn-secondary">Refine</button>
-        </div>
+      <div class="tab-panels">
+        <section class="tab-panel" data-panel="overview" role="tabpanel" hidden>
+          <div id="source-highlight-box" class="source-highlight-box">
+            <div class="source-highlight-head">
+              <span class="field-label">Original Request (Highlighted Quotes)</span>
+              <div class="source-legend-actions">
+                <div class="source-legend">
+                  <span class="legend-chip is-confirmed">Confirmed</span>
+                  <span class="legend-chip is-unclear">Unclear</span>
+                </div>
+                <button type="button" id="toggle-source-btn" class="btn btn-subtle btn-compact">
+                  Hide Source Quotes
+                </button>
+              </div>
+            </div>
+            <div id="source-highlighted-text" class="source-highlighted-text">
+              Generate a brief to highlight verified Confirmed and Unclear quotes in the original message.
+            </div>
+          </div>
+        </section>
+
+        <section class="tab-panel" data-panel="breakdown" role="tabpanel" hidden>
+          <div id="extraction-groups" class="extraction-groups">
+            <p class="empty-tab-note">
+              Generate a brief to review quote-verified Confirmed, Unclear, and Missing items.
+            </p>
+          </div>
+        </section>
+
+        <section class="tab-panel" data-panel="checklist" role="tabpanel" hidden>
+          <div id="checklist-empty" class="empty-tab-note">
+            Generate a brief to view confirmed deliverables and client follow-up questions.
+          </div>
+
+          <div id="deliverables-box" class="review-subbox" hidden>
+            <div class="review-subbox-head">
+              <h3 class="extraction-group-title">Deliverables Checklist</h3>
+              <span class="review-note">Verified from confirmed scope</span>
+            </div>
+            <ul id="deliverables-list" class="checklist"></ul>
+          </div>
+
+          <div id="questions-box" class="review-subbox" hidden>
+            <div class="review-subbox-head">
+              <h3 class="extraction-group-title">Client Questions</h3>
+              <button type="button" id="copy-questions-btn" class="btn btn-subtle btn-compact">
+                Copy Questions
+              </button>
+            </div>
+            <ol id="questions-list" class="questions-list"></ol>
+          </div>
+        </section>
+
+        <section class="tab-panel" data-panel="draft" role="tabpanel">
+          <label class="field-group" for="brief-content">
+            <span class="sr-only">Brief Draft</span>
+            <textarea
+              id="brief-content"
+              class="textarea textarea-brief"
+              rows="9"
+              placeholder="Your quote-locked brief will appear here. You can also edit it directly."
+            ></textarea>
+          </label>
+
+          <div class="refine-box">
+            <div class="refine-row">
+              <input
+                type="text"
+                id="refine-instruction"
+                class="input input-compact"
+                placeholder="Refine brief (e.g., Tighten scope to a 2-week MVP)"
+                aria-label="Refine Brief Instruction"
+              />
+              <button type="button" id="refine-btn" class="btn btn-secondary btn-compact">Refine</button>
+            </div>
+          </div>
+        </section>
       </div>
     </section>
   </main>
