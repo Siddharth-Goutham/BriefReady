@@ -71,10 +71,10 @@ textarea:focus-visible {
 .page-shell {
   max-width: 1180px;
   margin: 0 auto;
-  padding: 28px 28px 48px;
+  padding: 20px 28px 36px;
   display: flex;
   flex-direction: column;
-  gap: 28px;
+  gap: 20px;
 }
 
 .topbar {
@@ -83,7 +83,7 @@ textarea:focus-visible {
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding-bottom: 18px;
+  padding-bottom: 14px;
   border-bottom: 1px solid var(--sage-teal);
 }
 
@@ -142,23 +142,39 @@ textarea:focus-visible {
 .workspace {
   display: grid;
   grid-template-columns: minmax(320px, 1fr) minmax(360px, 1.15fr);
-  gap: 28px;
+  gap: 24px;
   align-items: start;
+}
+
+.column-left {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
 }
 
 .card {
   background: var(--surface);
   border: 1px solid var(--sage-teal);
   border-radius: 12px;
-  padding: 26px;
+  padding: 24px;
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 16px;
   box-shadow: 0 4px 18px rgba(25, 67, 80, 0.04);
 }
 
 .card-input {
+  padding: 20px 22px;
+  gap: 12px;
   background: linear-gradient(180deg, var(--surface) 0%, rgba(255, 194, 184, 0.08) 100%);
+}
+
+.card-input .card-header {
+  padding-bottom: 10px;
+}
+
+.card-input .step-tag {
+  margin-bottom: 4px;
 }
 
 .card-header {
@@ -250,7 +266,11 @@ textarea:focus-visible {
 
 .textarea {
   resize: vertical;
-  min-height: 220px;
+  min-height: 170px;
+}
+
+.textarea-source {
+  min-height: 165px;
 }
 
 .textarea-brief {

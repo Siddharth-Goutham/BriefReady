@@ -359,6 +359,54 @@ class TestExtractionEndpoints(unittest.TestCase):
         error_msg = resp.get_json()["error"]
         self.assertIn("incomplete or invalid JSON", error_msg)
 
+    def test_brief_draft_output_has_no_raw_markdown_markers(self):
+        valid_json = json.dumps(
+            {
+                "project_title": "Launch Site",
+                "confirmed": [
+                    {
+                        "topic": "Timeline",
+                        "summary": "Target launch in 4 weeks.",
+                        "quote": "Target launch in 4 weeks.",
+                    }
+                ],
+                "unclear": [
+                    {
+                        "topic": "Blog",
+                        "summary": "Blog might be deferred.",
+                        "question": "Include blog in Phase 1?",
+                        "quote": "Blog might be deferred.",
+                    }
+                ],
+                "missing": [
+                    {
+                        "topic": "Budget",
+                        "summary": "No budget shared.",
+                        "question": "What is your budget range?",
+                        "quote": None,
+                    }
+                ],
+            }
+        )
+        provider = LLMProvider(
+            primary=ProviderEndpoint("primary", "https://p/v1", "k1", "m1"),
+            fallback=ProviderEndpoint("fallback", "", "", ""),
+            client_factory=lambda *_: _CapturingClient(valid_json, []),
+        )
+        app = create_app({"TESTING": True}, llm_provider=provider)
+        client = app.test_client()
+
+        resp = client.post(
+            "/api/extract",
+            json={"message": "Target launch in 4 weeks. Blog might be deferred."},
+        )
+        self.assertEqual(resp.status_code, 200)
+        brief = resp.get_json()["brief_markdown"]
+        self.assertIn("CONFIRMED SCOPE", brief)
+        self.assertIn("• Timeline: Target launch in 4 weeks.", brief)
+        self.assertNotIn("##", brief)
+        self.assertNotIn("**", brief)
+
 
 if __name__ == "__main__":
     unittest.main()

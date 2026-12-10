@@ -134,8 +134,22 @@
     return card;
   }
 
+  function toPlainBriefText(text) {
+    if (!text) return "";
+    return text
+      .replace(/^#{1,6}\s+(.+)$/gm, (_, heading) => heading.trim().toUpperCase())
+      .replace(/^\s*[-*]\s+/gm, "• ")
+      .replace(/^\s*>\s+/gm, "  Quote: ")
+      .replace(/\*\*(.+?)\*\*/g, "$1")
+      .replace(/\*([^*\n]+)\*/g, "$1")
+      .trim();
+  }
+
   function renderSection(title, items, variant) {
-    if (!items || items.length === 0) return;
+    const validItems = Array.isArray(items)
+      ? items.filter((item) => item && typeof item === "object" && (item.topic || item.summary))
+      : [];
+    if (validItems.length === 0) return 0;
 
     const section = document.createElement("div");
     const heading = document.createElement("h3");
@@ -145,10 +159,11 @@
 
     const list = document.createElement("div");
     list.className = "extraction-list";
-    items.forEach((item) => list.appendChild(buildItemCard(item, variant)));
+    validItems.forEach((item) => list.appendChild(buildItemCard(item, variant)));
     section.appendChild(list);
 
     els.extractionGroups.appendChild(section);
+    return validItems.length;
   }
 
   function renderExtraction(payload) {
@@ -163,10 +178,19 @@
     const gate = payload.quote_gate || {};
     const guard = payload.guard || {};
 
+    els.extractionGroups.innerHTML = "";
+    renderSection("Confirmed", confirmed, "confirmed");
+    renderSection("Unclear", unclear, "unclear");
+    renderSection("Missing", missing, "missing");
+
+    const renderedConfirmed = els.extractionGroups.querySelectorAll(".extraction-item.is-confirmed").length;
+    const renderedUnclear = els.extractionGroups.querySelectorAll(".extraction-item.is-unclear").length;
+    const renderedMissing = els.extractionGroups.querySelectorAll(".extraction-item.is-missing").length;
+
     els.gateSummary.innerHTML = "";
-    appendPill(els.gateSummary, `${confirmed.length} Confirmed`);
-    appendPill(els.gateSummary, `${unclear.length} Unclear`, "is-peach");
-    appendPill(els.gateSummary, `${missing.length} Missing`, "is-coral");
+    appendPill(els.gateSummary, `${renderedConfirmed} Confirmed`);
+    appendPill(els.gateSummary, `${renderedUnclear} Unclear`, "is-peach");
+    appendPill(els.gateSummary, `${renderedMissing} Missing`, "is-coral");
 
     if (guard.emails_masked || guard.phones_masked) {
       appendPill(
@@ -183,13 +207,8 @@
       );
     }
 
-    els.extractionGroups.innerHTML = "";
-    renderSection("Confirmed", confirmed, "confirmed");
-    renderSection("Unclear", unclear, "unclear");
-    renderSection("Missing", missing, "missing");
-
     els.extractionResults.hidden =
-      confirmed.length === 0 && unclear.length === 0 && missing.length === 0;
+      renderedConfirmed === 0 && renderedUnclear === 0 && renderedMissing === 0;
   }
 
   async function handleGenerate() {
@@ -208,7 +227,7 @@
     }
 
     setBusy(true);
-    setStatus("Running Input Guard, Extractor, and Quote Gate...", "accent");
+    setStatus("Preparing your brief...", "accent");
 
     try {
       const response = await fetch("/api/extract", {
@@ -222,7 +241,7 @@
       }
 
       els.briefTitle.value = data.project_title || "Client Project Brief";
-      els.briefContent.value = data.brief_markdown || "";
+      els.briefContent.value = toPlainBriefText(data.brief_markdown || "");
       renderExtraction(data);
       saveDraft();
 
@@ -230,8 +249,7 @@
         data.guard && (data.guard.emails_masked || data.guard.phones_masked)
           ? ` Masked ${data.guard.emails_masked} email(s) & ${data.guard.phones_masked} phone(s).`
           : "";
-      const fallbackNote = data.fallback_used ? ` via fallback (${data.model})` : ` (${data.model})`;
-      setStatus(`Quote-locked brief ready${fallbackNote}.${maskNote}`);
+      setStatus(`Brief ready.${maskNote}`);
     } catch (err) {
       setStatus(`Unable to extract brief: ${err.message}`, "alert");
     } finally {
@@ -270,14 +288,10 @@
         throw new Error(data.error || `Request failed (${response.status})`);
       }
 
-      els.briefContent.value = data.content;
+      els.briefContent.value = toPlainBriefText(data.content);
       els.refineInstruction.value = "";
       saveDraft();
-      setStatus(
-        data.fallback_used
-          ? `Brief refined via fallback model (${data.model}).`
-          : `Brief refined (${data.model}).`
-      );
+      setStatus("Brief updated.");
     } catch (err) {
       setStatus(`Unable to refine brief: ${err.message}`, "alert");
     } finally {
@@ -292,7 +306,7 @@
       setStatus("Nothing to copy yet.", "alert");
       return;
     }
-    const fullText = title ? `# ${title}\n\n${content}` : content;
+    const fullText = title ? `${title}\n\n${content}` : content;
     try {
       await navigator.clipboard.writeText(fullText);
       if (copyResetTimer) {

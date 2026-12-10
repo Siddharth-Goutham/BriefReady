@@ -46,34 +46,36 @@ def _parse_extraction(raw_content: str) -> ExtractionResult:
 
 
 def render_brief_markdown(extraction: ExtractionResult) -> str:
-    """Format verified Confirmed, Unclear, and Missing items into a clean brief."""
+    """Format verified Confirmed, Unclear, and Missing items as clean plain text."""
     lines: list[str] = []
 
-    lines.append("## Confirmed Scope")
+    lines.append("CONFIRMED SCOPE")
     if extraction.confirmed:
         for item in extraction.confirmed:
-            lines.append(f"- **{item.topic}**: {item.summary}")
-            lines.append(f'  > "{item.quote}"')
+            lines.append(f"• {item.topic}: {item.summary}")
+            lines.append(f'  Quote: "{item.quote}"')
     else:
-        lines.append("- None confirmed verbatim yet.")
+        lines.append("• None confirmed verbatim yet.")
 
     lines.append("")
-    lines.append("## Unclear (Needs Clarification)")
+    lines.append("UNCLEAR (NEEDS CLARIFICATION)")
     if extraction.unclear:
         for item in extraction.unclear:
-            lines.append(f"- **{item.topic}**: {item.summary} — *Ask:* {item.question}")
-            lines.append(f'  > "{item.quote}"')
+            lines.append(f"• {item.topic}: {item.summary}")
+            lines.append(f"  Ask: {item.question}")
+            lines.append(f'  Quote: "{item.quote}"')
     else:
-        lines.append("- No ambiguous items flagged.")
+        lines.append("• No ambiguous items flagged.")
 
     lines.append("")
-    lines.append("## Missing Information")
+    lines.append("MISSING INFORMATION")
     if extraction.missing:
         for item in extraction.missing:
             prefix = "[Needs Confirmation] " if item.downgraded_from else ""
-            lines.append(f"- **{item.topic}**: {prefix}{item.summary} — *Ask:* {item.question}")
+            lines.append(f"• {item.topic}: {prefix}{item.summary}")
+            lines.append(f"  Ask: {item.question}")
     else:
-        lines.append("- No critical gaps identified.")
+        lines.append("• No critical gaps identified.")
 
     return "\n".join(lines)
 

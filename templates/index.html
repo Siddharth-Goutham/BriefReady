@@ -16,39 +16,45 @@
   </header>
 
   <main class="workspace">
-    <section class="card card-input" aria-label="Client Project Message">
-      <div class="card-header">
-        <div>
-          <span class="step-tag">Step 1</span>
-          <h2 class="card-title">Client Project Message</h2>
-          <p class="card-description">
-            Paste an unstructured client email, chat thread, or call notes to extract a quote-locked brief.
-          </p>
+    <div class="column-left">
+      <section class="card card-input" aria-label="Client Project Message">
+        <div class="card-header">
+          <div>
+            <span class="step-tag">Step 1</span>
+            <h2 class="card-title">Client Project Message</h2>
+            <p class="card-description">
+              Paste a client email, chat thread, or call notes to extract a brief.
+            </p>
+          </div>
+          <button type="button" id="load-sample-btn" class="btn btn-subtle">Use Sample</button>
         </div>
-        <button type="button" id="load-sample-btn" class="btn btn-subtle">Use Sample</button>
-      </div>
 
-      <label class="field-group" for="client-message">
-        <span class="sr-only">Client project message</span>
-        <textarea
-          id="client-message"
-          class="textarea textarea-source"
-          rows="12"
-          data-max-chars="{{ max_chars }}"
-          placeholder="Example: Hey! Need a refreshed marketing site before Q3—probably 5 pages, blog, maybe a booking form. Budget is tight so let's keep Phase 1 simple..."
-        ></textarea>
-      </label>
+        <label class="field-group" for="client-message">
+          <span class="sr-only">Client project message</span>
+          <textarea
+            id="client-message"
+            class="textarea textarea-source"
+            rows="8"
+            data-max-chars="{{ max_chars }}"
+            placeholder="Example: Hey! Need a refreshed marketing site before Q3—probably 5 pages, blog, maybe a booking form. Budget is tight so let's keep Phase 1 simple..."
+          ></textarea>
+        </label>
 
-      <div class="guard-meta">
-        <span class="guard-note">Emails and phone numbers are masked before any AI call.</span>
-        <span id="char-counter" class="char-counter">0 / {{ max_chars }}</span>
-      </div>
+        <div class="guard-meta">
+          <span class="guard-note">Emails and phone numbers are masked before any AI call.</span>
+          <span id="char-counter" class="char-counter">0 / {{ max_chars }}</span>
+        </div>
 
-      <div class="action-row">
-        <button type="button" id="generate-btn" class="btn btn-primary">Generate Brief</button>
-        <button type="button" id="clear-btn" class="btn btn-subtle">Clear</button>
+        <div class="action-row">
+          <button type="button" id="generate-btn" class="btn btn-primary">Generate Brief</button>
+          <button type="button" id="clear-btn" class="btn btn-subtle">Clear</button>
+        </div>
+      </section>
+
+      <div id="status-banner" class="status-banner" aria-live="polite">
+        Ready. Paste a client message and click Generate Brief.
       </div>
-    </section>
+    </div>
 
     <section class="card card-output" aria-label="Generated Scope Brief">
       <div class="card-header">
@@ -101,10 +107,6 @@
           />
           <button type="button" id="refine-btn" class="btn btn-secondary">Refine</button>
         </div>
-      </div>
-
-      <div id="status-banner" class="status-banner" aria-live="polite">
-        Ready. Paste a client message and click Generate Brief.
       </div>
     </section>
   </main>
