@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 from flask import Flask, jsonify, render_template, request, url_for
+from werkzeug.middleware.proxy_fix import ProxyFix
 
 from config import Config
 from services.builder_agents import BuilderAgentError, ParallelBuilderGraph
@@ -27,6 +29,7 @@ def create_app(
 ) -> Flask:
     """Create and configure the BriefReady Flask application."""
     app = Flask(__name__)
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1, x_prefix=1)
     app.config.from_object(Config)
 
     if test_config:
@@ -413,4 +416,8 @@ def create_app(
 app = create_app()
 
 if __name__ == "__main__":
-    app.run(host="127.0.0.1", port=5000, debug=app.config["DEBUG"])
+    app.run(
+        host="0.0.0.0",
+        port=int(os.environ.get("PORT", 5000)),
+        debug=app.config["DEBUG"],
+    )

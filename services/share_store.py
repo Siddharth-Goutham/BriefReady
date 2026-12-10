@@ -1,14 +1,16 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import secrets
-import sqlite3
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Callable, Literal
+
+from services.db_adapter import DatabaseBackend, resolve_database_target
 
 IST_TZ = timezone(timedelta(hours=5, minutes=30))
 _SLUG_CLEAN_RE = re.compile(r"[^a-z0-9]+")
@@ -26,20 +28,23 @@ def _make_slug(project_title: str) -> str:
     return f"{prefix}-{suffix}"
 
 
-def resolve_sqlite_path(database_url: str, base_dir: Path) -> str:
-    """Resolve a SQLite DATABASE_URL into a filesystem path (or ':memory:')."""
-    if not database_url:
-        return str(base_dir / "briefready.db")
-    if database_url == "sqlite:///:memory:":
-        return ":memory:"
-    if database_url.startswith("sqlite:///"):
-        raw_path = database_url[len("sqlite:///") :]
-        path = Path(raw_path)
-        if not path.is_absolute():
-            path = base_dir / path
-        path.parent.mkdir(parents=True, exist_ok=True)
-        return str(path)
-    return str(base_dir / "briefready.db")
+def resolve_sqlite_path(
+    database_url: str,
+    base_dir: Path,
+    *,
+    volume_mount_path: str | None = None,
+) -> str:
+    """Resolve DATABASE_URL into PostgreSQL DSN, mounted volume path, or local SQLite path."""
+    resolved_mount = (
+        volume_mount_path
+        if volume_mount_path is not None
+        else os.getenv("RAILWAY_VOLUME_MOUNT_PATH", "").strip()
+    )
+    return resolve_database_target(
+        database_url,
+        base_dir,
+        volume_mount_path=resolved_mount or None,
+    )
 
 
 @dataclass(frozen=True)
@@ -83,50 +88,40 @@ class SharedBriefRecord:
 
 
 class ShareStore:
-    """SQLite persistence store for shareable /share/<slug> client tap links."""
+    """SQLite/PostgreSQL persistence store for shareable /share/<slug> client tap links."""
 
-    def __init__(self, db_path: str) -> None:
+    def __init__(
+        self,
+        db_path: str,
+        *,
+        pg_connect_factory: Callable[[str], Any] | None = None,
+    ) -> None:
         self.db_path = db_path
-        self._memory_conn = (
-            sqlite3.connect(db_path, check_same_thread=False)
-            if db_path == ":memory:"
-            else None
-        )
-        if self._memory_conn is not None:
-            self._memory_conn.row_factory = sqlite3.Row
+        self._db = DatabaseBackend(db_path, pg_connect_factory=pg_connect_factory)
         self._init_schema()
 
     @contextmanager
     def _connect(self):
-        if self._memory_conn is not None:
-            with self._memory_conn:
-                yield self._memory_conn
-            return
-
-        conn = sqlite3.connect(self.db_path)
-        conn.row_factory = sqlite3.Row
-        try:
-            with conn:
-                yield conn
-        finally:
-            conn.close()
+        with self._db.connect() as conn:
+            yield conn
 
     def _init_schema(self) -> None:
+        float_col = self._db.float_type
         with self._connect() as conn:
             conn.execute(
-                """
+                f"""
                 CREATE TABLE IF NOT EXISTS shared_briefs (
                     slug TEXT PRIMARY KEY,
                     project_title TEXT NOT NULL,
                     summary_text TEXT NOT NULL,
                     confirmed_json TEXT NOT NULL,
                     forks_json TEXT NOT NULL,
-                    hourly_rate REAL NOT NULL,
+                    hourly_rate {float_col} NOT NULL,
                     domain TEXT NOT NULL,
                     brief_draft TEXT NOT NULL,
                     locked_choices_json TEXT,
-                    locked_total_hours REAL,
-                    locked_total_cost REAL,
+                    locked_total_hours {float_col},
+                    locked_total_cost {float_col},
                     locked_at TEXT,
                     client_note TEXT,
                     created_at TEXT NOT NULL,
@@ -135,7 +130,7 @@ class ShareStore:
                 """
             )
 
-    def _row_to_record(self, row: sqlite3.Row) -> SharedBriefRecord:
+    def _row_to_record(self, row: Any) -> SharedBriefRecord:
         locked_raw = row["locked_choices_json"]
         return SharedBriefRecord(
             slug=row["slug"],

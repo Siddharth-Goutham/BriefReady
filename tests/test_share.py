@@ -210,6 +210,99 @@ class TestShareLinksAndClientTapFlow(unittest.TestCase):
         self.assertIn("already locked", reshare_data["error"].lower())
         self.assertEqual(reshare_data["share"]["locked_total_cost"], 5500.0)
 
+    def test_database_resolver_and_postgres_adapter_persistence(self):
+        import sqlite3
+        from services.scope_cache import ScopeCacheStore
+        from services.share_store import ShareStore, resolve_sqlite_path
+
+        base = Path(self.tmpdir.name)
+        self.assertEqual(
+            resolve_sqlite_path("", base, volume_mount_path=""),
+            str(base / "briefready.db"),
+        )
+        mount_dir = base / "railway_vol"
+        self.assertEqual(
+            resolve_sqlite_path("", base, volume_mount_path=str(mount_dir)),
+            str(mount_dir / "briefready.db"),
+        )
+        self.assertTrue(mount_dir.exists())
+        self.assertEqual(
+            resolve_sqlite_path("postgres://user:pw@db.internal:5432/app", base),
+            "postgresql://user:pw@db.internal:5432/app",
+        )
+
+        # Simulate a psycopg2 RealDictCursor connection backed by SQLite so Postgres path
+        # (%s placeholders, DOUBLE PRECISION columns, commit/rollback) is exercised end-to-end.
+        backing = sqlite3.connect(":memory:")
+        backing.row_factory = sqlite3.Row
+        observed_sql: list[str] = []
+        observed_dsns: list[str] = []
+
+        class _FakePgCursor:
+            def __init__(self, conn):
+                self._conn = conn
+                self._rows = []
+
+            def execute(self, sql, params=()):
+                observed_sql.append(sql)
+                sqlite_sql = sql.replace("%s", "?").replace("DOUBLE PRECISION", "REAL")
+                cur = self._conn.execute(sqlite_sql, tuple(params))
+                self._rows = [dict(r) for r in cur.fetchall()]
+
+            def fetchone(self):
+                return self._rows[0] if self._rows else None
+
+        class _FakePgConn:
+            def cursor(self):
+                return _FakePgCursor(backing)
+
+            def commit(self):
+                backing.commit()
+
+            def rollback(self):
+                backing.rollback()
+
+            def close(self):
+                pass
+
+        def _fake_pg_factory(dsn: str):
+            observed_dsns.append(dsn)
+            return _FakePgConn()
+
+        pg_store = ShareStore(
+            "postgres://u:p@pg.railway.internal:5432/briefready",
+            pg_connect_factory=_fake_pg_factory,
+        )
+        pg_cache = ScopeCacheStore(
+            "postgres://u:p@pg.railway.internal:5432/briefready",
+            pg_connect_factory=_fake_pg_factory,
+        )
+
+        rec = pg_store.save_share(
+            project_title="Postgres Cake Shop",
+            summary_text="2 kg cake",
+            confirmed=[],
+            forks=_sample_forks()[:1],
+            hourly_rate=1000.0,
+            domain="product_order",
+            brief_draft="CONFIRMED SCOPE",
+        )
+        loaded = pg_store.get_share(rec.slug)
+        self.assertIsNotNone(loaded)
+        self.assertEqual(loaded.project_title, "Postgres Cake Shop")
+        locked = pg_store.lock_choices(rec.slug, {"admin_editing": "option_b"})
+        self.assertEqual(locked.locked_total_cost, 4500.0)
+
+        pg_cache.set_extraction("k1", {"project_title": "Postgres Cached"})
+        self.assertEqual(pg_cache.get_extraction("k1")["project_title"], "Postgres Cached")
+
+        self.assertTrue(
+            all(dsn.startswith("postgresql://") for dsn in observed_dsns)
+        )
+        self.assertTrue(any("DOUBLE PRECISION" in s for s in observed_sql))
+        self.assertTrue(any("%s" in s for s in observed_sql))
+        backing.close()
+
 
 if __name__ == "__main__":
     unittest.main()

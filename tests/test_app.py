@@ -178,6 +178,43 @@ class TestFlaskApp(unittest.TestCase):
         self.assertEqual(data["model"], "m2")
         self.assertIn("Generated fallback brief", data["content"])
 
+    def test_openrouter_api_key_shorthand_and_proxy_fix_https_share_url(self):
+        from config import Config
+
+        env = {
+            "OPENROUTER_API_KEY": "or-key-test",
+            "PRIMARY_LLM_BASE_URL": "",
+            "PRIMARY_LLM_API_KEY": "",
+            "PRIMARY_LLM_MODEL": "",
+        }
+        with patch.dict(os.environ, env, clear=False):
+            provider = LLMProvider.from_env()
+            status = Config.llm_status()
+
+        self.assertEqual(provider.primary.api_key, "or-key-test")
+        self.assertEqual(provider.primary.base_url, "https://openrouter.ai/api/v1")
+        self.assertEqual(provider.primary.model, "google/gemma-4-31b-it:free")
+        self.assertTrue(status["primary"]["configured"])
+
+        # Behind Railway reverse proxy, external share_url honors X-Forwarded-Proto/Host
+        share_resp = self.client.post(
+            "/api/share",
+            headers={
+                "X-Forwarded-Proto": "https",
+                "X-Forwarded-Host": "briefready-prod.up.railway.app",
+            },
+            json={
+                "project_title": "Railway Demo",
+                "brief_draft": "CONFIRMED SCOPE\n• Launch site",
+            },
+        )
+        self.assertEqual(share_resp.status_code, 200)
+        self.assertTrue(
+            share_resp.get_json()["share_url"].startswith(
+                "https://briefready-prod.up.railway.app/share/"
+            )
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

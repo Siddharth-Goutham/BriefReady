@@ -113,11 +113,24 @@ class LLMProvider:
             if timeout is not None
             else float(os.getenv("LLM_TIMEOUT_SECONDS", "30"))
         )
+        openrouter_key = os.getenv("OPENROUTER_API_KEY", "").strip()
+        primary_key = os.getenv("PRIMARY_LLM_API_KEY", "").strip() or openrouter_key
+        primary_base = os.getenv("PRIMARY_LLM_BASE_URL", "").strip()
+        primary_model = os.getenv("PRIMARY_LLM_MODEL", "").strip()
+        if primary_key:
+            if not primary_base:
+                primary_base = "https://openrouter.ai/api/v1"
+            if not primary_model:
+                primary_model = (
+                    os.getenv("OPENROUTER_MODEL", "").strip()
+                    or "google/gemma-4-31b-it:free"
+                )
+
         primary = ProviderEndpoint(
             tier="primary",
-            base_url=os.getenv("PRIMARY_LLM_BASE_URL", "").strip(),
-            api_key=os.getenv("PRIMARY_LLM_API_KEY", "").strip(),
-            model=os.getenv("PRIMARY_LLM_MODEL", "").strip(),
+            base_url=primary_base,
+            api_key=primary_key,
+            model=primary_model,
         )
         fallback = ProviderEndpoint(
             tier="fallback",

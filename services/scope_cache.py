@@ -3,11 +3,12 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-import sqlite3
 import threading
 from contextlib import contextmanager
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Callable
+
+from services.db_adapter import DatabaseBackend
 
 _WHITESPACE_RE = re.compile(r"\s+")
 
@@ -50,36 +51,25 @@ def compute_forks_cache_key(
 
 
 class ScopeCacheStore:
-    """Thread-safe in-memory + SQLite cache keyed by normalized masked message hashes."""
+    """Thread-safe in-memory + SQLite/PostgreSQL cache keyed by masked message hashes."""
 
-    def __init__(self, db_path: str) -> None:
+    def __init__(
+        self,
+        db_path: str,
+        *,
+        pg_connect_factory: Callable[[str], Any] | None = None,
+    ) -> None:
         self.db_path = db_path
         self._lock = threading.Lock()
         self._extract_mem: dict[str, dict[str, Any]] = {}
         self._forks_mem: dict[str, dict[str, Any]] = {}
-        self._memory_conn = (
-            sqlite3.connect(db_path, check_same_thread=False)
-            if db_path == ":memory:"
-            else None
-        )
-        if self._memory_conn is not None:
-            self._memory_conn.row_factory = sqlite3.Row
+        self._db = DatabaseBackend(db_path, pg_connect_factory=pg_connect_factory)
         self._init_schema()
 
     @contextmanager
     def _connect(self):
-        if self._memory_conn is not None:
-            with self._memory_conn:
-                yield self._memory_conn
-            return
-
-        conn = sqlite3.connect(self.db_path, timeout=10.0)
-        conn.row_factory = sqlite3.Row
-        try:
-            with conn:
-                yield conn
-        finally:
-            conn.close()
+        with self._db.connect() as conn:
+            yield conn
 
     def _init_schema(self) -> None:
         with self._lock, self._connect() as conn:
