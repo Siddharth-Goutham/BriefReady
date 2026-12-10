@@ -59,7 +59,7 @@ py -m unittest discover -s tests -v
 | `PORT` | Managed by Railway | Server listening port (defaults to `5000` locally). |
 
 ### Railway Deployment
-Public URL: briefready-production-98d3caa0.up.railway.app
+Public URL: https://briefready-production-98d3caa0.up.railway.app
 
 `Procfile` launches Gunicorn bound dynamically to `$PORT`:
 
