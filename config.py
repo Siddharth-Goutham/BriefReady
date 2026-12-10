@@ -27,6 +27,7 @@ class Config:
     FALLBACK_LLM_MODEL = os.getenv("FALLBACK_LLM_MODEL", "")
 
     LLM_TIMEOUT_SECONDS = float(os.getenv("LLM_TIMEOUT_SECONDS", "30"))
+    MAX_CLIENT_MESSAGE_CHARS = int(os.getenv("MAX_CLIENT_MESSAGE_CHARS", "8000"))
 
     @classmethod
     def llm_status(cls) -> dict:

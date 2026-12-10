@@ -22,7 +22,7 @@
           <span class="step-tag">Step 1</span>
           <h2 class="card-title">Client Project Message</h2>
           <p class="card-description">
-            Paste an unstructured client email, chat thread, or call notes to turn it into a clear brief.
+            Paste an unstructured client email, chat thread, or call notes to extract a quote-locked brief.
           </p>
         </div>
         <button type="button" id="load-sample-btn" class="btn btn-subtle">Use Sample</button>
@@ -34,9 +34,15 @@
           id="client-message"
           class="textarea textarea-source"
           rows="12"
+          data-max-chars="{{ max_chars }}"
           placeholder="Example: Hey! Need a refreshed marketing site before Q3—probably 5 pages, blog, maybe a booking form. Budget is tight so let's keep Phase 1 simple..."
         ></textarea>
       </label>
+
+      <div class="guard-meta">
+        <span class="guard-note">Emails and phone numbers are masked before any AI call.</span>
+        <span id="char-counter" class="char-counter">0 / {{ max_chars }}</span>
+      </div>
 
       <div class="action-row">
         <button type="button" id="generate-btn" class="btn btn-primary">Generate Brief</button>
@@ -50,7 +56,7 @@
           <span class="step-tag">Step 2</span>
           <h2 class="card-title">Scope Brief</h2>
           <p class="card-description">
-            Review, edit, or refine the structured brief before sharing with your client or team.
+            Review quote-verified scope items, refine the draft, or copy it for your client.
           </p>
         </div>
         <button type="button" id="copy-brief-btn" class="btn btn-subtle">Copy Brief</button>
@@ -62,17 +68,23 @@
           type="text"
           id="brief-title"
           class="input"
-          placeholder="Client brief title"
+          value=""
+          placeholder="Accounting Firm Website Refresh"
         />
       </label>
+
+      <div id="extraction-results" class="extraction-results" hidden>
+        <div id="gate-summary" class="gate-summary"></div>
+        <div id="extraction-groups" class="extraction-groups"></div>
+      </div>
 
       <label class="field-group" for="brief-content">
         <span class="field-label">Brief Draft</span>
         <textarea
           id="brief-content"
           class="textarea textarea-brief"
-          rows="12"
-          placeholder="Your structured brief will appear here. You can also edit it directly."
+          rows="10"
+          placeholder="Your quote-locked brief will appear here. You can also edit it directly."
         ></textarea>
       </label>
 

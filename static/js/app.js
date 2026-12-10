@@ -1,5 +1,5 @@
 (() => {
-  const STORAGE_KEY = "briefready.client_scope.v2";
+  const STORAGE_KEY = "briefready.client_scope.v4";
 
   const SAMPLE_CLIENT_MESSAGE = [
     "Hey! Quick brain dump before our kickoff tomorrow:",
@@ -7,14 +7,19 @@
     "Right now visitors don't understand our monthly bookkeeping packages vs. one-off tax prep.",
     "Must-haves: clean homepage, 3 service pages, a simple consultation request form, and mobile readability.",
     "Nice-to-have later: client portal login and resource blog (skip for Phase 1 if budget gets tight).",
+    "You can reach me at sarah@northstarbooks.example or (415) 555-0148.",
     "Keep the tone calm, trustworthy, and non-salesy.",
   ].join("\n");
 
   const els = {
     clientMessage: document.getElementById("client-message"),
+    charCounter: document.getElementById("char-counter"),
     briefTitle: document.getElementById("brief-title"),
     briefContent: document.getElementById("brief-content"),
     refineInstruction: document.getElementById("refine-instruction"),
+    extractionResults: document.getElementById("extraction-results"),
+    gateSummary: document.getElementById("gate-summary"),
+    extractionGroups: document.getElementById("extraction-groups"),
     generateBtn: document.getElementById("generate-btn"),
     refineBtn: document.getElementById("refine-btn"),
     clearBtn: document.getElementById("clear-btn"),
@@ -24,16 +29,36 @@
     statusBanner: document.getElementById("status-banner"),
   };
 
+  const maxChars = Number(els.clientMessage.dataset.maxChars) || 8000;
+  let lastExtraction = null;
+  let copyResetTimer = null;
+
+  function updateCharCounter() {
+    const length = els.clientMessage.value.length;
+    els.charCounter.textContent = `${length} / ${maxChars}`;
+    els.charCounter.classList.toggle("is-over", length > maxChars);
+  }
+
   function loadDraft() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) return;
+      if (!raw) {
+        els.briefTitle.value = "";
+        return;
+      }
       const saved = JSON.parse(raw);
       if (saved.clientMessage) els.clientMessage.value = saved.clientMessage;
-      if (saved.briefTitle) els.briefTitle.value = saved.briefTitle;
       if (saved.briefContent) els.briefContent.value = saved.briefContent;
+      if (saved.briefTitle && (saved.briefContent || saved.extractionPayload)) {
+        els.briefTitle.value = saved.briefTitle;
+      } else {
+        els.briefTitle.value = "";
+      }
+      if (saved.extractionPayload) {
+        renderExtraction(saved.extractionPayload);
+      }
     } catch {
-      // Ignore malformed local storage state.
+      els.briefTitle.value = "";
     }
   }
 
@@ -44,6 +69,7 @@
         clientMessage: els.clientMessage.value,
         briefTitle: els.briefTitle.value,
         briefContent: els.briefContent.value,
+        extractionPayload: lastExtraction,
       })
     );
   }
@@ -60,30 +86,110 @@
     els.refineBtn.disabled = busy;
   }
 
-  function deriveTitle(sourceText) {
-    const firstLine = sourceText
-      .split("\n")
-      .map((line) => line.replace(/^#+\s*/, "").trim())
-      .find(Boolean);
-    if (!firstLine) return "Client Project Brief";
-    return firstLine.length > 60 ? `${firstLine.slice(0, 57)}...` : firstLine;
+  function appendPill(container, text, modifier = "") {
+    const pill = document.createElement("span");
+    pill.className = "summary-pill" + (modifier ? ` ${modifier}` : "");
+    pill.textContent = text;
+    container.appendChild(pill);
   }
 
-  async function requestBrief({ prompt, parentContent = null, branchLabel = null }) {
-    const response = await fetch("/api/brief", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        prompt,
-        parent_content: parentContent,
-        branch_label: branchLabel,
-      }),
-    });
-    const data = await response.json();
-    if (!response.ok) {
-      throw new Error(data.error || `Request failed (${response.status})`);
+  function buildItemCard(item, variant) {
+    const card = document.createElement("div");
+    card.className = `extraction-item is-${variant}`;
+
+    const head = document.createElement("div");
+    head.className = "extraction-item-head";
+
+    const topic = document.createElement("span");
+    topic.textContent = item.topic;
+    head.appendChild(topic);
+
+    if (item.downgraded_from) {
+      appendPill(head, `Downgraded from ${item.downgraded_from}`, "is-coral");
+    } else if (item.quote_verified) {
+      appendPill(head, "Quote verified");
     }
-    return data;
+
+    card.appendChild(head);
+
+    const summary = document.createElement("p");
+    summary.className = "extraction-item-summary";
+    summary.textContent = item.summary;
+    card.appendChild(summary);
+
+    if (item.question) {
+      const question = document.createElement("p");
+      question.className = "extraction-item-question";
+      question.textContent = `Ask: ${item.question}`;
+      card.appendChild(question);
+    }
+
+    if (item.quote) {
+      const quote = document.createElement("blockquote");
+      quote.className = "extraction-quote";
+      quote.textContent = `"${item.quote}"`;
+      card.appendChild(quote);
+    }
+
+    return card;
+  }
+
+  function renderSection(title, items, variant) {
+    if (!items || items.length === 0) return;
+
+    const section = document.createElement("div");
+    const heading = document.createElement("h3");
+    heading.className = "extraction-group-title";
+    heading.textContent = title;
+    section.appendChild(heading);
+
+    const list = document.createElement("div");
+    list.className = "extraction-list";
+    items.forEach((item) => list.appendChild(buildItemCard(item, variant)));
+    section.appendChild(list);
+
+    els.extractionGroups.appendChild(section);
+  }
+
+  function renderExtraction(payload) {
+    if (!payload || !payload.extraction) {
+      els.extractionResults.hidden = true;
+      lastExtraction = null;
+      return;
+    }
+
+    lastExtraction = payload;
+    const { confirmed = [], unclear = [], missing = [] } = payload.extraction;
+    const gate = payload.quote_gate || {};
+    const guard = payload.guard || {};
+
+    els.gateSummary.innerHTML = "";
+    appendPill(els.gateSummary, `${confirmed.length} Confirmed`);
+    appendPill(els.gateSummary, `${unclear.length} Unclear`, "is-peach");
+    appendPill(els.gateSummary, `${missing.length} Missing`, "is-coral");
+
+    if (guard.emails_masked || guard.phones_masked) {
+      appendPill(
+        els.gateSummary,
+        `Masked ${guard.emails_masked || 0} email, ${guard.phones_masked || 0} phone`,
+        "is-peach"
+      );
+    }
+    if (gate.downgraded_count || gate.rejected_count) {
+      appendPill(
+        els.gateSummary,
+        `Quote Gate: ${gate.downgraded_count || 0} downgraded, ${gate.rejected_count || 0} rejected`,
+        "is-coral"
+      );
+    }
+
+    els.extractionGroups.innerHTML = "";
+    renderSection("Confirmed", confirmed, "confirmed");
+    renderSection("Unclear", unclear, "unclear");
+    renderSection("Missing", missing, "missing");
+
+    els.extractionResults.hidden =
+      confirmed.length === 0 && unclear.length === 0 && missing.length === 0;
   }
 
   async function handleGenerate() {
@@ -93,26 +199,41 @@
       els.clientMessage.focus();
       return;
     }
+    if (message.length > maxChars) {
+      setStatus(
+        `Message exceeds ${maxChars} characters (${message.length} entered). Please shorten it.`,
+        "alert"
+      );
+      return;
+    }
 
     setBusy(true);
-    setStatus("Structuring client message into a clear brief...", "accent");
+    setStatus("Running Input Guard, Extractor, and Quote Gate...", "accent");
 
     try {
-      const data = await requestBrief({
-        prompt: `Turn this client project message into a clear, structured scoping brief:\n\n${message}`,
+      const response = await fetch("/api/extract", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message }),
       });
-      els.briefContent.value = data.content;
-      if (!els.briefTitle.value.trim()) {
-        els.briefTitle.value = deriveTitle(message);
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data.error || `Request failed (${response.status})`);
       }
+
+      els.briefTitle.value = data.project_title || "Client Project Brief";
+      els.briefContent.value = data.brief_markdown || "";
+      renderExtraction(data);
       saveDraft();
-      setStatus(
-        data.fallback_used
-          ? `Brief ready via fallback model (${data.model}).`
-          : `Brief ready (${data.model}).`
-      );
+
+      const maskNote =
+        data.guard && (data.guard.emails_masked || data.guard.phones_masked)
+          ? ` Masked ${data.guard.emails_masked} email(s) & ${data.guard.phones_masked} phone(s).`
+          : "";
+      const fallbackNote = data.fallback_used ? ` via fallback (${data.model})` : ` (${data.model})`;
+      setStatus(`Quote-locked brief ready${fallbackNote}.${maskNote}`);
     } catch (err) {
-      setStatus(`Unable to generate brief: ${err.message}`, "alert");
+      setStatus(`Unable to extract brief: ${err.message}`, "alert");
     } finally {
       setBusy(false);
     }
@@ -135,11 +256,20 @@
     setStatus("Refining scope brief...", "accent");
 
     try {
-      const data = await requestBrief({
-        prompt: instruction,
-        parentContent: currentBrief,
-        branchLabel: "Client Scope Refinement",
+      const response = await fetch("/api/brief", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          prompt: instruction,
+          parent_content: currentBrief,
+          branch_label: "Client Scope Refinement",
+        }),
       });
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data.error || `Request failed (${response.status})`);
+      }
+
       els.briefContent.value = data.content;
       els.refineInstruction.value = "";
       saveDraft();
@@ -154,8 +284,6 @@
       setBusy(false);
     }
   }
-
-  let copyResetTimer = null;
 
   async function handleCopy() {
     const title = els.briefTitle.value.trim();
@@ -201,9 +329,7 @@
 
   els.loadSampleBtn.addEventListener("click", () => {
     els.clientMessage.value = SAMPLE_CLIENT_MESSAGE;
-    if (!els.briefTitle.value.trim()) {
-      els.briefTitle.value = "Accounting Firm Website Refresh";
-    }
+    updateCharCounter();
     saveDraft();
     setStatus("Sample client message loaded. Click Generate Brief to scope it.", "accent");
   });
@@ -213,7 +339,9 @@
     els.briefTitle.value = "";
     els.briefContent.value = "";
     els.refineInstruction.value = "";
-    saveDraft();
+    renderExtraction(null);
+    updateCharCounter();
+    localStorage.removeItem(STORAGE_KEY);
     setStatus("Cleared workspace.");
   });
 
@@ -222,10 +350,15 @@
   els.copyBriefBtn.addEventListener("click", handleCopy);
   els.healthBtn.addEventListener("click", checkHealth);
 
-  [els.clientMessage, els.briefTitle, els.briefContent].forEach((el) => {
+  els.clientMessage.addEventListener("input", () => {
+    updateCharCounter();
+    saveDraft();
+  });
+  [els.briefTitle, els.briefContent].forEach((el) => {
     el.addEventListener("input", saveDraft);
   });
 
   loadDraft();
+  updateCharCounter();
   checkHealth();
 })();
