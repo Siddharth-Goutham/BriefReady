@@ -9,16 +9,17 @@ EMAIL_PATTERN = re.compile(
     r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"
 )
 
-# Matches international and domestic phone numbers while avoiding dates (YYYY-MM-DD)
-# and short standalone numbers/currency values.
+# Matches Indian mobile/landline (+91, 0-prefix, 10-digit 6-9xxx) and international
+# phone numbers while avoiding dates (YYYY-MM-DD), weights, and currency values.
 PHONE_PATTERN = re.compile(
     r"(?<!\w)"
     r"(?:"
-    r"\+\d{1,3}[\s.-]?(?:\(?\d{1,4}\)?[\s.-]?){2,4}\d{2,4}"
+    r"(?:\+?91[\s.-]?|0)?[6-9]\d{4}[\s.-]?\d{5}"
+    r"|\+\d{1,3}[\s.-]?(?:\(?\d{1,4}\)?[\s.-]?){2,4}\d{2,4}"
     r"|\+\d{7,15}"
     r"|\(\d{3}\)[\s.-]?\d{3}[\s.-]?\d{4}"
     r"|\b\d{3}[\s.-]\d{3}[\s.-]\d{4}\b"
-    r"|\b0\d{2,3}[\s.-]\d{6,8}\b"
+    r"|\b0\d{2,4}[\s.-]?\d{6,8}\b"
     r"|\b\d{10,11}\b"
     r")"
     r"(?!\w)"

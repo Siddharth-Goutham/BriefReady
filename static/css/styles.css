@@ -328,7 +328,7 @@ textarea:focus-visible {
 .scope-tabs {
   display: flex;
   flex-wrap: nowrap;
-  gap: 5px;
+  gap: 4px;
   padding-bottom: 8px;
   border-bottom: 1px solid var(--sage-teal);
   overflow-x: auto;
@@ -339,8 +339,8 @@ textarea:focus-visible {
   color: var(--teal-navy);
   border: 1px solid var(--sage-teal);
   border-radius: 999px;
-  padding: 4px 10px;
-  font-size: 12px;
+  padding: 4px 9px;
+  font-size: 11.5px;
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
@@ -377,6 +377,231 @@ textarea:focus-visible {
   max-height: none;
   overflow: visible;
   padding-right: 0;
+}
+
+.forks-panel-content {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.forks-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--sage-teal);
+  background: var(--bg-ivory);
+}
+
+.rate-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--teal-navy);
+}
+
+.input-rate {
+  width: 68px;
+  padding: 3px 6px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.forks-totals {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.forks-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.forks-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.fork-card {
+  border: 1px solid var(--sage-teal);
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.fork-card.is-excluded {
+  opacity: 0.55;
+  background: var(--bg-ivory);
+}
+
+.fork-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.fork-title-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--teal-navy);
+}
+
+.fork-rank-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--teal-navy);
+  color: #ffffff;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.fork-head-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.fork-include-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.fork-include-toggle input[type="checkbox"] {
+  accent-color: var(--teal-navy);
+}
+
+.fork-decision-question {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.4;
+  font-style: italic;
+  color: var(--teal-navy);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.fork-options-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.fork-option-box {
+  border-radius: 7px;
+  padding: 6px 8px;
+  border: 1px solid var(--sage-teal);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.fork-option-box.is-option-a {
+  background: var(--green-bg);
+  border-color: var(--green-border);
+  color: var(--green-text);
+}
+
+.fork-option-box.is-option-b {
+  background: var(--amber-bg);
+  border-color: var(--amber-border);
+  color: var(--amber-text);
+}
+
+.fork-option-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.fork-option-label {
+  font-size: 12px;
+  line-height: 1.3;
+  font-weight: 500;
+}
+
+.fork-option-effort {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+
+.fork-hours-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.input-hours {
+  width: 56px;
+  padding: 2px 5px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  background: var(--surface);
+}
+
+.forks-missing-note {
+  padding: 7px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--warm-coral);
+  background: var(--coral-tint);
+  color: #6e1d1a;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.forks-error-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--warm-coral);
+  background: var(--coral-tint);
+  color: #6e1d1a;
+  font-size: 13px;
+}
+
+.forks-error-text {
+  flex: 1;
+  min-width: 200px;
 }
 
 .empty-tab-note {

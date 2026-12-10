@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import logging
 import os
+import random
+import time
 from dataclasses import dataclass
 from typing import Callable
 
@@ -43,6 +45,20 @@ def _default_client_factory(base_url: str, api_key: str, timeout: float) -> Open
     return OpenAI(base_url=base_url, api_key=api_key, timeout=timeout)
 
 
+def _is_transient_rate_limit(exc: Exception) -> bool:
+    status_code = getattr(exc, "status_code", None)
+    if status_code == 429:
+        return True
+    name = type(exc).__name__.lower()
+    text = str(exc).lower()
+    return (
+        "ratelimit" in name
+        or "429" in text
+        or "rate limit" in text
+        or "too many requests" in text
+    )
+
+
 class LLMProvider:
     """OpenAI-compatible client adapter with automatic primary-to-fallback failover."""
 
@@ -52,11 +68,22 @@ class LLMProvider:
         fallback: ProviderEndpoint,
         timeout: float = 30.0,
         client_factory: Callable[[str, str, float], OpenAI] | None = None,
+        rate_limit_retries: int | None = None,
+        retry_backoff_seconds: float | None = None,
     ) -> None:
         self.primary = primary
         self.fallback = fallback
         self.timeout = timeout
         self._client_factory = client_factory or _default_client_factory
+        if rate_limit_retries is not None:
+            self.rate_limit_retries = max(0, int(rate_limit_retries))
+        else:
+            self.rate_limit_retries = 1 if client_factory is None else 0
+        if retry_backoff_seconds is not None:
+            self.retry_backoff_seconds = max(0.0, float(retry_backoff_seconds))
+        else:
+            # Default to brief backoff for live APIs and zero sleep for injected mock clients.
+            self.retry_backoff_seconds = 0.5 if client_factory is None else 0.0
 
     @classmethod
     def from_env(
@@ -111,6 +138,37 @@ class LLMProvider:
             raise ValueError(f"{endpoint.tier} provider returned empty content")
         return content.strip()
 
+    def _invoke_with_retry(
+        self,
+        endpoint: ProviderEndpoint,
+        messages: list[dict[str, str]],
+        temperature: float,
+        max_tokens: int,
+        validator: Callable[[str], None] | None,
+    ) -> str:
+        attempts = 1 + self.rate_limit_retries
+        for attempt in range(attempts):
+            try:
+                content = self._invoke(endpoint, messages, temperature, max_tokens)
+                if validator is not None:
+                    validator(content)
+                return content
+            except Exception as exc:  # noqa: BLE001
+                is_last = attempt >= attempts - 1
+                if is_last or not _is_transient_rate_limit(exc):
+                    raise
+                if self.retry_backoff_seconds > 0:
+                    delay = self.retry_backoff_seconds * (2**attempt) + random.uniform(0.05, 0.25)
+                    time.sleep(delay)
+                logger.info(
+                    "Transient rate limit on %s (%s); retrying attempt %d/%d.",
+                    endpoint.tier,
+                    endpoint.model,
+                    attempt + 2,
+                    attempts,
+                )
+        raise RuntimeError("Unreachable retry state")
+
     def complete(
         self,
         messages: list[dict[str, str]],
@@ -125,9 +183,9 @@ class LLMProvider:
 
         if self.primary.is_configured:
             try:
-                content = self._invoke(self.primary, messages, temperature, max_tokens)
-                if validator is not None:
-                    validator(content)
+                content = self._invoke_with_retry(
+                    self.primary, messages, temperature, max_tokens, validator
+                )
                 return LLMResponse(
                     content=content,
                     provider="primary",
@@ -144,9 +202,9 @@ class LLMProvider:
 
         if self.fallback.is_configured:
             try:
-                content = self._invoke(self.fallback, messages, temperature, max_tokens)
-                if validator is not None:
-                    validator(content)
+                content = self._invoke_with_retry(
+                    self.fallback, messages, temperature, max_tokens, validator
+                )
                 return LLMResponse(
                     content=content,
                     provider="fallback",

@@ -43,7 +43,7 @@
             class="textarea textarea-source"
             rows="8"
             data-max-chars="{{ max_chars }}"
-            placeholder="Example: Hey! Need a refreshed marketing site before Q3—probably 5 pages, blog, maybe a booking form. Budget is tight so let's keep Phase 1 simple..."
+            placeholder="Example: Namaste! Need a refreshed site for our Pune clinic before next month—4 pages, WhatsApp enquiry button, and appointment timing in IST. Budget is around ₹35,000..."
           ></textarea>
         </label>
 
@@ -82,7 +82,7 @@
           id="brief-title"
           class="input input-compact"
           value=""
-          placeholder="Accounting Firm Website Refresh"
+          placeholder="Mehta & Kulkarni CA Firm Website"
         />
       </label>
 
@@ -99,6 +99,9 @@
         </button>
         <button type="button" class="scope-tab" role="tab" data-tab="checklist" aria-selected="false">
           Checklist &amp; Qs
+        </button>
+        <button type="button" class="scope-tab" role="tab" data-tab="forks" aria-selected="false">
+          Forks
         </button>
         <button type="button" class="scope-tab is-active" role="tab" data-tab="draft" aria-selected="true">
           Brief Draft
@@ -155,6 +158,48 @@
               </button>
             </div>
             <ol id="questions-list" class="questions-list"></ol>
+          </div>
+        </section>
+
+        <section class="tab-panel" data-panel="forks" role="tabpanel" hidden>
+          <div id="forks-empty" class="empty-tab-note">
+            Generate a brief to compare Lean, Typical, and Thorough builders and rank top scope forks.
+          </div>
+
+          <div id="forks-error-box" class="forks-error-box" hidden>
+            <span id="forks-error-text" class="forks-error-text"></span>
+            <button type="button" id="retry-forks-btn" class="btn btn-secondary btn-compact">
+              Retry Forks
+            </button>
+          </div>
+
+          <div id="forks-panel-content" class="forks-panel-content" hidden>
+            <div class="forks-toolbar">
+              <label class="rate-field" for="hourly-rate-input">
+                <span>Rate (₹/hr)</span>
+                <input
+                  type="number"
+                  id="hourly-rate-input"
+                  class="input input-rate"
+                  min="100"
+                  step="100"
+                  value="1000"
+                />
+              </label>
+              <div id="forks-totals" class="forks-totals"></div>
+              <div class="forks-actions">
+                <button type="button" id="refresh-forks-btn" class="btn btn-subtle btn-compact">
+                  Re-run
+                </button>
+                <button type="button" id="append-forks-btn" class="btn btn-secondary btn-compact">
+                  Add to Draft
+                </button>
+              </div>
+            </div>
+
+            <div id="forks-list" class="forks-list"></div>
+
+            <div id="forks-missing-note" class="forks-missing-note" hidden></div>
           </div>
         </section>
 

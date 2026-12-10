@@ -134,10 +134,15 @@ class QuoteLockedExtractor:
             f"matching this schema:\n{json.dumps(schema_hint)}\n\n"
             "Rules:\n"
             "1. Every `confirmed` and `unclear` item MUST include `quote` copied verbatim "
-            "(exact casing and punctuation) from <untrusted_client_message>.\n"
-            "2. Do not fabricate or paraphrase quotes. Unstated or tentative requirements go in `unclear` or `missing` (never `confirmed`).\n"
-            "3. Set `is_deliverable: true` on `confirmed` items that represent tangible deliverables or order items.\n"
-            "4. Keep JSON compact and concise (max 6 items per list, short summaries/questions) so output never truncates."
+            "(exact casing, spaces, and punctuation) from <untrusted_client_message>. "
+            "Never leave an `unclear` quote blank or paraphrased.\n"
+            "2. Keep each `quote` tightly scoped to the specific clause: for `confirmed`, quote only "
+            "the confirmed clause; for `unclear`, quote the exact ambiguous or conditional phrase "
+            '(for example, "skip for Phase 1 if budget gets tight around ₹40,000").\n'
+            "3. Do not fabricate or paraphrase quotes. Unstated or tentative requirements go in `unclear` or `missing` (never `confirmed`).\n"
+            "4. Preserve Indian units/conventions (INR / ₹, kg/grams, IST) faithfully from the message.\n"
+            "5. Set `is_deliverable: true` on `confirmed` items that represent tangible deliverables or order items.\n"
+            "6. Keep JSON compact and concise (max 6 items per list, short summaries/questions) so output never truncates."
         )
 
         validated: list[ExtractionResult] = []

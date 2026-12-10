@@ -3,10 +3,14 @@ from __future__ import annotations
 from flask import Flask, jsonify, render_template, request
 
 from config import Config
+from services.builder_agents import BuilderAgentError, ParallelBuilderGraph
+from services.decision_slots import DEFAULT_HOURLY_RATE
 from services.extractor import ExtractorError, QuoteLockedExtractor
+from services.fork_engine import ForkEngine
 from services.input_guard import InputGuard, InputGuardError
 from services.llm_provider import LLMProvider, LLMProviderError
 from services.quote_gate import QuoteGate
+from services.schemas import ConfirmedItem, MissingItem, UnclearItem
 
 
 def create_app(
@@ -32,11 +36,15 @@ def create_app(
         input_guard=input_guard,
         quote_gate=quote_gate,
     )
+    builder_graph = ParallelBuilderGraph(provider=provider)
+    fork_engine = ForkEngine(top_n=3)
 
     app.extensions["llm_provider"] = provider
     app.extensions["input_guard"] = input_guard
     app.extensions["quote_gate"] = quote_gate
     app.extensions["extractor"] = extractor
+    app.extensions["builder_graph"] = builder_graph
+    app.extensions["fork_engine"] = fork_engine
 
     @app.get("/")
     def workspace():
@@ -148,6 +156,80 @@ def create_app(
                 },
             }
         )
+
+    @app.post("/api/forks")
+    def generate_forks():
+        payload = request.get_json(silent=True) or {}
+        guard: InputGuard = app.extensions["input_guard"]
+
+        raw_message = payload.get("sanitized_text")
+        if raw_message is None:
+            raw_message = payload.get("message")
+
+        try:
+            guarded = guard.sanitize(raw_message)
+        except InputGuardError as exc:
+            return jsonify({"error": str(exc)}), 400
+
+        raw_rate = payload.get("hourly_rate", DEFAULT_HOURLY_RATE)
+        try:
+            hourly_rate = float(raw_rate)
+            if hourly_rate <= 0:
+                raise ValueError
+        except (TypeError, ValueError):
+            return jsonify({"error": "hourly_rate must be a positive number."}), 400
+
+        try:
+            confirmed = [
+                ConfirmedItem.model_validate(item)
+                for item in (payload.get("confirmed") or [])
+            ]
+            unclear = [
+                UnclearItem.model_validate(item)
+                for item in (payload.get("unclear") or [])
+            ]
+            missing = [
+                MissingItem.model_validate(item)
+                for item in (payload.get("missing") or [])
+            ]
+        except Exception as exc:  # noqa: BLE001
+            return jsonify({"error": f"Invalid extraction items: {exc}"}), 400
+
+        # Ensure only quote-verified Confirmed items are locked as constraints.
+        locked_confirmed = [item for item in confirmed if item.quote_verified]
+
+        active_builders: ParallelBuilderGraph = app.extensions["builder_graph"]
+        active_engine: ForkEngine = app.extensions["fork_engine"]
+        try:
+            builder_result = active_builders.run(
+                sanitized_text=guarded.sanitized_text,
+                confirmed=locked_confirmed,
+                unclear=unclear,
+                missing=missing,
+            )
+        except BuilderAgentError as exc:
+            app.logger.warning("Fork builder run failed: %s", exc)
+            return (
+                jsonify(
+                    {
+                        "error": (
+                            "Scope fork comparison could not finish right now "
+                            "(the AI service was busy or returned an unexpected format). "
+                            "Please click Retry Forks."
+                        )
+                    }
+                ),
+                502,
+            )
+
+        analysis = active_engine.analyze(
+            builder_result,
+            confirmed=locked_confirmed,
+            unclear=unclear,
+            missing=missing,
+            hourly_rate=hourly_rate,
+        )
+        return jsonify(analysis.model_dump())
 
     return app
 

@@ -1,0 +1,473 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any, Iterable, Literal
+
+from services.schemas import DecisionSlots
+
+ProjectDomain = Literal["digital_web", "product_order"]
+
+DEFAULT_HOURLY_RATE = 1000.0
+
+_PRODUCT_ORDER_TERMS = (
+    "cake",
+    "bakery",
+    "cupcake",
+    "pastry",
+    "eggless",
+    "gluten-free",
+    "sponge",
+    "buttercream",
+    "frosting",
+    "icing",
+    "fondant",
+    "inscription",
+    "pipe ",
+    "piped",
+    "pickup",
+    "tiffin",
+    "catering",
+    "bouquet",
+    "hamper",
+    "mithai",
+    "sweet",
+    "kg",
+    "gram",
+    "500g",
+    "250g",
+    "upi advance",
+)
+
+_DIGITAL_WEB_TERMS = (
+    "website",
+    "webpage",
+    "web app",
+    "landing page",
+    "homepage",
+    "service page",
+    "cms",
+    "hosting",
+    "domain",
+    "dns",
+    "ssl",
+    "portal",
+    "dashboard",
+    "blog",
+    "seo",
+    "mobile app",
+    "software",
+)
+
+
+@dataclass(frozen=True)
+class SlotOptionMeta:
+    """Metadata and deterministic effort estimate for a single slot option."""
+
+    option: str
+    label: str
+    hours: float
+
+
+SLOT_LABELS_BY_DOMAIN: dict[ProjectDomain, dict[str, str]] = {
+    "digital_web": {
+        "ordering_payment": "Ordering & Payment",
+        "user_accounts": "User Accounts",
+        "admin_editing": "Admin & Editing",
+        "page_count": "Page Count & Scope",
+        "booking_scheduling": "Booking & Scheduling",
+        "content_owner": "Content Ownership",
+        "languages": "Languages & Localization",
+        "hosting_domain": "Hosting & Domain",
+        "revisions": "Revision Rounds",
+        "acceptance_criteria": "Acceptance & QA",
+    },
+    "product_order": {
+        "ordering_payment": "Order & Payment Flow",
+        "user_accounts": "Order Updates & Tracking",
+        "admin_editing": "Dietary & Add-On Options",
+        "page_count": "Portion Size & Tiering",
+        "booking_scheduling": "Pickup & Delivery (IST)",
+        "content_owner": "Design & Inscription",
+        "languages": "Card & Message Language",
+        "hosting_domain": "Packaging & Cold Handling",
+        "revisions": "Tasting & Design Checks",
+        "acceptance_criteria": "Weight & Allergen QA",
+    },
+}
+
+SLOT_LABELS = SLOT_LABELS_BY_DOMAIN["digital_web"]
+
+SLOT_KEYWORDS_BY_DOMAIN: dict[ProjectDomain, dict[str, tuple[str, ...]]] = {
+    "digital_web": {
+        "ordering_payment": ("order", "checkout", "payment", "cart", "price", "budget", "quote", "enquiry", "form", "upi", "retainer"),
+        "user_accounts": ("account", "login", "portal", "sign in", "guest", "member", "document portal"),
+        "admin_editing": ("admin", "cms", "edit", "dashboard", "manage", "blog", "updates"),
+        "page_count": ("page", "homepage", "landing", "section", "catalog", "service page", "scope", "phase 1"),
+        "booking_scheduling": ("book", "schedule", "calendar", "appointment", "consultation", "date", "ist", "timeline", "deadline"),
+        "content_owner": ("copy", "content", "photo", "text", "write", "tone", "brand", "assets"),
+        "languages": ("language", "bilingual", "english", "hindi", "translate", "locale"),
+        "hosting_domain": ("host", "domain", "dns", "ssl", "deploy", "ci/cd", "staging"),
+        "revisions": ("revision", "feedback", "round", "iterate", "sprint"),
+        "acceptance_criteria": ("accept", "qa", "test", "uat", "accessibility", "mobile", "readability", "signoff"),
+    },
+    "product_order": {
+        "ordering_payment": ("upi", "advance", "payment", "checkout", "pay", "deposit", "whatsapp", "budget", "price", "cost"),
+        "user_accounts": ("track", "tracking", "status", "portal", "reorder"),
+        "admin_editing": ("eggless", "gluten-free", "cupcake", "cupcakes", "dietary", "add-on", "vegan", "nut-free", "grandparent"),
+        "page_count": ("kg", "gram", "tier", "two-tier", "single-tier", "guest", "guests", "portion", "feeds", "serving"),
+        "booking_scheduling": ("pickup", "delivery", "saturday", "sunday", "ist", "pm", "am", "time", "address", "courier"),
+        "content_owner": ("write", "pipe", "inscription", "happy ", "teal", "color", "colour", "flavor", "flavour", "sponge", "filling", "buttercream", "design", "topper"),
+        "languages": ("language", "hindi", "english", "bilingual", "script"),
+        "hosting_domain": ("box", "pack", "packaging", "ice pack", "insulated", "crate", "fridge"),
+        "revisions": ("tasting", "sketch", "sample", "revision", "change"),
+        "acceptance_criteria": ("allergen", "allergy", "allergies", "weight", "photo", "fresh", "quality", "check"),
+    },
+}
+
+SLOT_KEYWORDS = SLOT_KEYWORDS_BY_DOMAIN["digital_web"]
+
+EFFORT_TABLES_BY_DOMAIN: dict[ProjectDomain, dict[str, dict[str, SlotOptionMeta]]] = {
+    "digital_web": {
+        "ordering_payment": {
+            "none": SlotOptionMeta("none", "No ordering or payment", 0.0),
+            "enquiry_form": SlotOptionMeta("enquiry_form", "Enquiry / lead form", 4.0),
+            "full_checkout": SlotOptionMeta("full_checkout", "Full cart & UPI/card checkout", 18.0),
+        },
+        "user_accounts": {
+            "none": SlotOptionMeta("none", "No user accounts", 0.0),
+            "guest_checkout": SlotOptionMeta("guest_checkout", "Guest confirmation link", 5.0),
+            "member_portal": SlotOptionMeta("member_portal", "Customer login & portal", 16.0),
+        },
+        "admin_editing": {
+            "static_code": SlotOptionMeta("static_code", "Developer-managed updates", 2.0),
+            "basic_cms": SlotOptionMeta("basic_cms", "Simple CMS / page editor", 8.0),
+            "custom_dashboard": SlotOptionMeta("custom_dashboard", "Custom admin & order dashboard", 20.0),
+        },
+        "page_count": {
+            "one_pager": SlotOptionMeta("one_pager", "Single landing page", 4.0),
+            "small_3_5": SlotOptionMeta("small_3_5", "3–5 core pages", 10.0),
+            "medium_6_10": SlotOptionMeta("medium_6_10", "6–10 pages", 18.0),
+            "large_10_plus": SlotOptionMeta("large_10_plus", "10+ pages / catalog", 30.0),
+        },
+        "booking_scheduling": {
+            "none": SlotOptionMeta("none", "No scheduling", 0.0),
+            "request_callback": SlotOptionMeta("request_callback", "Preferred IST callback slot", 3.0),
+            "live_calendar": SlotOptionMeta("live_calendar", "Live calendar & slot booking", 12.0),
+        },
+        "content_owner": {
+            "client_supplied": SlotOptionMeta("client_supplied", "Client supplies final copy", 1.0),
+            "collaborative_polish": SlotOptionMeta("collaborative_polish", "Client draft + light editing", 6.0),
+            "agency_copywriting": SlotOptionMeta("agency_copywriting", "Full copywriting & assets", 14.0),
+        },
+        "languages": {
+            "single_language": SlotOptionMeta("single_language", "Single language", 0.0),
+            "bilingual": SlotOptionMeta("bilingual", "Bilingual (e.g., EN/HI)", 6.0),
+            "multi_region": SlotOptionMeta("multi_region", "Multi-region (3+ languages)", 16.0),
+        },
+        "hosting_domain": {
+            "client_managed": SlotOptionMeta("client_managed", "Client-managed hosting/DNS", 1.0),
+            "managed_setup": SlotOptionMeta("managed_setup", "Managed hosting & SSL setup", 4.0),
+            "enterprise_ci_cd": SlotOptionMeta("enterprise_ci_cd", "Staging, CI/CD & monitoring", 10.0),
+        },
+        "revisions": {
+            "one_round": SlotOptionMeta("one_round", "1 consolidated revision round", 2.0),
+            "two_rounds": SlotOptionMeta("two_rounds", "2 structured revision rounds", 5.0),
+            "unlimited_sprint": SlotOptionMeta("unlimited_sprint", "Iterative sprint revisions", 12.0),
+        },
+        "acceptance_criteria": {
+            "visual_signoff": SlotOptionMeta("visual_signoff", "Visual & mobile spot-check", 2.0),
+            "checklist_qa": SlotOptionMeta("checklist_qa", "Cross-browser & form QA", 5.0),
+            "full_uat_accessibility": SlotOptionMeta("full_uat_accessibility", "Formal UAT & accessibility audit", 12.0),
+        },
+    },
+    "product_order": {
+        "ordering_payment": {
+            "none": SlotOptionMeta("none", "Pay on pickup (cash/UPI)", 0.0),
+            "enquiry_form": SlotOptionMeta("enquiry_form", "WhatsApp + 50% UPI advance", 1.0),
+            "full_checkout": SlotOptionMeta("full_checkout", "Full online checkout & UPI/card", 4.0),
+        },
+        "user_accounts": {
+            "none": SlotOptionMeta("none", "WhatsApp order updates only", 0.0),
+            "guest_checkout": SlotOptionMeta("guest_checkout", "SMS / link order confirmation", 1.0),
+            "member_portal": SlotOptionMeta("member_portal", "Customer account & reorder history", 3.5),
+        },
+        "admin_editing": {
+            "static_code": SlotOptionMeta("static_code", "Standard recipe (no add-ons)", 0.5),
+            "basic_cms": SlotOptionMeta("basic_cms", "Add eggless / gluten-free batch", 2.0),
+            "custom_dashboard": SlotOptionMeta("custom_dashboard", "Cupcakes + eggless/gluten-free add-ons", 4.5),
+        },
+        "page_count": {
+            "one_pager": SlotOptionMeta("one_pager", "1 kg single-tier (10–15 guests)", 2.0),
+            "small_3_5": SlotOptionMeta("small_3_5", "2 kg two-tier (25 guests)", 4.5),
+            "medium_6_10": SlotOptionMeta("medium_6_10", "2.5–3 kg two-tier (30–35 guests)", 7.0),
+            "large_10_plus": SlotOptionMeta("large_10_plus", "3.5+ kg multi-tier + dessert table", 11.0),
+        },
+        "booking_scheduling": {
+            "none": SlotOptionMeta("none", "Bakery counter pickup only", 0.0),
+            "request_callback": SlotOptionMeta("request_callback", "Scheduled IST pickup or local courier", 1.0),
+            "live_calendar": SlotOptionMeta("live_calendar", "Chilled van delivery & venue setup", 3.0),
+        },
+        "content_owner": {
+            "client_supplied": SlotOptionMeta("client_supplied", "Client-confirmed inscription & color", 0.5),
+            "collaborative_polish": SlotOptionMeta("collaborative_polish", "Custom acrylic topper + piped finish", 1.5),
+            "agency_copywriting": SlotOptionMeta("agency_copywriting", "Bespoke fondant artwork & theme", 4.0),
+        },
+        "languages": {
+            "single_language": SlotOptionMeta("single_language", "Single-language inscription/card", 0.0),
+            "bilingual": SlotOptionMeta("bilingual", "Bilingual card/inscription (EN/HI)", 1.0),
+            "multi_region": SlotOptionMeta("multi_region", "Custom calligraphy gift cards", 2.5),
+        },
+        "hosting_domain": {
+            "client_managed": SlotOptionMeta("client_managed", "Standard bakery box", 0.5),
+            "managed_setup": SlotOptionMeta("managed_setup", "Reinforced cake box + ice pack", 1.5),
+            "enterprise_ci_cd": SlotOptionMeta("enterprise_ci_cd", "Insulated travel crate & server kit", 3.5),
+        },
+        "revisions": {
+            "one_round": SlotOptionMeta("one_round", "1 final flavor & wording sign-off", 0.5),
+            "two_rounds": SlotOptionMeta("two_rounds", "2 sketch & color adjustments", 1.5),
+            "unlimited_sprint": SlotOptionMeta("unlimited_sprint", "Pre-event tasting box + revisions", 4.0),
+        },
+        "acceptance_criteria": {
+            "visual_signoff": SlotOptionMeta("visual_signoff", "Photo check before dispatch", 0.5),
+            "checklist_qa": SlotOptionMeta("checklist_qa", "Weight (kg/g) & allergen label QA", 1.5),
+            "full_uat_accessibility": SlotOptionMeta("full_uat_accessibility", "Tasting sign-off & venue placement QA", 3.0),
+        },
+    },
+}
+
+EFFORT_TABLE = EFFORT_TABLES_BY_DOMAIN["digital_web"]
+
+
+def detect_project_domain(
+    sanitized_text: str,
+    confirmed_summaries: Iterable[str] = (),
+) -> ProjectDomain:
+    """Detect whether the client request is a physical product/food order or a digital/web build."""
+    corpus = f"{sanitized_text} {' '.join(confirmed_summaries)}".lower()
+    product_hits = sum(1 for term in _PRODUCT_ORDER_TERMS if term in corpus)
+    digital_hits = sum(1 for term in _DIGITAL_WEB_TERMS if term in corpus)
+    if product_hits > digital_hits and product_hits > 0:
+        return "product_order"
+    return "digital_web"
+
+
+def get_slot_label(slot: str, *, domain: ProjectDomain = "digital_web") -> str:
+    """Return human-readable slot label tailored to the detected project domain."""
+    return SLOT_LABELS_BY_DOMAIN.get(domain, SLOT_LABELS).get(slot, slot)
+
+
+def get_slot_option_meta(
+    slot: str,
+    option: str,
+    *,
+    domain: ProjectDomain = "digital_web",
+) -> SlotOptionMeta:
+    """Return deterministic effort metadata for a slot option in the given domain."""
+    table = EFFORT_TABLES_BY_DOMAIN.get(domain, EFFORT_TABLE)
+    slot_options = table.get(slot)
+    if not slot_options or option not in slot_options:
+        raise ValueError(f"Unknown slot/option pair: {slot}={option}")
+    return slot_options[option]
+
+
+def calculate_option_effort(
+    slot: str,
+    option: str,
+    *,
+    domain: ProjectDomain = "digital_web",
+    hourly_rate: float = DEFAULT_HOURLY_RATE,
+    custom_hours: float | None = None,
+) -> tuple[float, float]:
+    """Compute (hours, cost) for a slot option using the domain effort table or custom hours."""
+    meta = get_slot_option_meta(slot, option, domain=domain)
+    hours = float(custom_hours) if custom_hours is not None else meta.hours
+    cost = round(hours * float(hourly_rate), 2)
+    return hours, cost
+
+
+DEFAULT_SLOTS_BY_ROLE: dict[str, dict[str, str]] = {
+    "lean": {
+        "ordering_payment": "enquiry_form",
+        "user_accounts": "none",
+        "admin_editing": "static_code",
+        "page_count": "one_pager",
+        "booking_scheduling": "none",
+        "content_owner": "client_supplied",
+        "languages": "single_language",
+        "hosting_domain": "client_managed",
+        "revisions": "one_round",
+        "acceptance_criteria": "visual_signoff",
+    },
+    "typical": {
+        "ordering_payment": "enquiry_form",
+        "user_accounts": "guest_checkout",
+        "admin_editing": "basic_cms",
+        "page_count": "small_3_5",
+        "booking_scheduling": "request_callback",
+        "content_owner": "collaborative_polish",
+        "languages": "single_language",
+        "hosting_domain": "managed_setup",
+        "revisions": "two_rounds",
+        "acceptance_criteria": "checklist_qa",
+    },
+    "thorough": {
+        "ordering_payment": "full_checkout",
+        "user_accounts": "member_portal",
+        "admin_editing": "custom_dashboard",
+        "page_count": "medium_6_10",
+        "booking_scheduling": "live_calendar",
+        "content_owner": "agency_copywriting",
+        "languages": "bilingual",
+        "hosting_domain": "enterprise_ci_cd",
+        "revisions": "unlimited_sprint",
+        "acceptance_criteria": "full_uat_accessibility",
+    },
+}
+
+_OPTION_ALIAS_RULES: dict[str, list[tuple[str, tuple[str, ...]]]] = {
+    "ordering_payment": [
+        ("full_checkout", ("full", "checkout", "cart", "online payment", "card", "razorpay", "stripe")),
+        ("enquiry_form", ("whatsapp", "upi", "advance", "deposit", "enquiry", "inquiry", "lead", "form")),
+        ("none", ("none", "cash", "pay on pickup", "counter", "offline", "no ordering")),
+    ],
+    "user_accounts": [
+        ("member_portal", ("portal", "login", "member", "account", "profile", "reorder")),
+        ("guest_checkout", ("guest", "track", "sms", "link", "status", "confirmation")),
+        ("none", ("none", "no user", "no account", "whatsapp")),
+    ],
+    "admin_editing": [
+        ("custom_dashboard", ("custom", "dashboard", "cupcake", "both", "all add-on", "desert", "dessert")),
+        ("basic_cms", ("cms", "basic", "editor", "eggless", "gluten", "dietary", "add-on", "blog")),
+        ("static_code", ("static", "standard", "developer", "no add-on", "as quoted", "none")),
+    ],
+    "page_count": [
+        ("large_10_plus", ("10+", "large", "3.5", "dessert table", "multi-tier", "catalog")),
+        ("medium_6_10", ("6", "medium", "2.5", "3 kg", "30", "35")),
+        ("small_3_5", ("3", "5", "small", "2 kg", "two-tier", "two tier", "25")),
+        ("one_pager", ("one", "single", "1 kg", "landing", "10")),
+    ],
+    "booking_scheduling": [
+        ("live_calendar", ("live", "calendar", "chilled", "van", "venue", "availability")),
+        ("request_callback", ("request", "callback", "pickup", "delivery", "courier", "scheduled", "ist")),
+        ("none", ("none", "counter", "no sched")),
+    ],
+    "content_owner": [
+        ("agency_copywriting", ("agency", "bespoke", "fondant", "full copy", "artwork")),
+        ("collaborative_polish", ("polish", "collaborative", "topper", "palette", "light")),
+        ("client_supplied", ("client", "supplied", "confirmed", "inscription")),
+    ],
+    "languages": [
+        ("multi_region", ("multi", "3+", "calligraphy")),
+        ("bilingual", ("bilingual", "2", "hindi", "en/hi")),
+        ("single_language", ("single", "english", "one", "none")),
+    ],
+    "hosting_domain": [
+        ("enterprise_ci_cd", ("enterprise", "ci/cd", "staging", "insulated", "crate")),
+        ("managed_setup", ("managed", "ssl", "reinforced", "ice pack", "travel")),
+        ("client_managed", ("client", "standard", "bakery box", "none")),
+    ],
+    "revisions": [
+        ("unlimited_sprint", ("unlimited", "sprint", "tasting")),
+        ("two_rounds", ("two", "2")),
+        ("one_round", ("one", "1", "final")),
+    ],
+    "acceptance_criteria": [
+        ("full_uat_accessibility", ("uat", "accessibility", "formal", "tasting")),
+        ("checklist_qa", ("qa", "checklist", "allergen", "weight", "cross-browser")),
+        ("visual_signoff", ("visual", "photo", "spot", "signoff")),
+    ],
+}
+
+
+def _unwrap_slot_value(raw_val: Any) -> str:
+    """Extract a scalar string from nested dicts, lists, or booleans returned by LLMs."""
+    if isinstance(raw_val, dict):
+        for key in ("option", "selected", "choice", "value", "key", "name", "label", "meaning"):
+            if key in raw_val and raw_val[key] is not None:
+                return _unwrap_slot_value(raw_val[key])
+        if len(raw_val) == 1:
+            only_val = next(iter(raw_val.values()))
+            return _unwrap_slot_value(only_val)
+        return " ".join(f"{k} {v}" for k, v in raw_val.items())
+    if isinstance(raw_val, (list, tuple, set)):
+        return " ".join(_unwrap_slot_value(item) for item in raw_val)
+    if isinstance(raw_val, bool):
+        return "yes" if raw_val else "none"
+    if raw_val is None:
+        return ""
+    return str(raw_val).strip()
+
+
+def coerce_slot_option(
+    slot: str,
+    raw_val: Any,
+    *,
+    domain: ProjectDomain = "digital_web",
+    role: str = "typical",
+) -> str:
+    """Coerce an arbitrary LLM slot output into a valid discrete literal for `slot`."""
+    table = EFFORT_TABLES_BY_DOMAIN.get(domain, EFFORT_TABLE)
+    allowed_map = table[slot]
+    allowed_keys = list(allowed_map.keys())
+    fallback_opt = DEFAULT_SLOTS_BY_ROLE.get(role, DEFAULT_SLOTS_BY_ROLE["typical"])[slot]
+
+    if isinstance(raw_val, bool):
+        return allowed_keys[1] if raw_val and len(allowed_keys) > 1 else allowed_keys[0]
+
+    text = _unwrap_slot_value(raw_val)
+    if not text:
+        return fallback_opt
+
+    slug = text.lower().strip().replace("-", "_").replace(" ", "_")
+    if slug in allowed_map:
+        return slug
+
+    norm = text.lower().strip()
+    # Match exact or substring against domain labels and canonical keys.
+    for opt_key, meta in allowed_map.items():
+        if norm == meta.label.lower() or opt_key.replace("_", " ") in norm:
+            return opt_key
+    for opt_key, meta in allowed_map.items():
+        if norm in meta.label.lower():
+            return opt_key
+
+    # Match domain-adapted aliases and descriptive keywords.
+    for opt_key, keywords in _OPTION_ALIAS_RULES.get(slot, []):
+        if opt_key in allowed_map and any(kw in norm for kw in keywords):
+            return opt_key
+
+    return fallback_opt
+
+
+def normalize_builder_slots(
+    raw_payload: dict[str, Any],
+    *,
+    domain: ProjectDomain = "digital_web",
+    role: str = "typical",
+) -> DecisionSlots:
+    """Normalize a raw parsed JSON object from a builder LLM into validated DecisionSlots."""
+    if not isinstance(raw_payload, dict):
+        raise ValueError("Builder output must be a JSON object.")
+
+    candidate: dict[str, Any] = raw_payload
+    for wrapper_key in ("slots", "decision_slots", "builder_slots", "result", "data"):
+        if wrapper_key in raw_payload and isinstance(raw_payload[wrapper_key], dict):
+            candidate = raw_payload[wrapper_key]
+            break
+
+    matched_keys = sum(1 for key in EFFORT_TABLE if key in candidate)
+    if matched_keys < 3:
+        raise ValueError(
+            f"Builder JSON missing expected decision slot keys (found {matched_keys}/10)."
+        )
+
+    coerced = {
+        slot: coerce_slot_option(
+            slot,
+            candidate.get(slot),
+            domain=domain,
+            role=role,
+        )
+        for slot in EFFORT_TABLE
+    }
+    return DecisionSlots.model_validate(coerced)
