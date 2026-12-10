@@ -136,6 +136,23 @@ class TestFlaskApp(unittest.TestCase):
         self.assertIn("Scope Brief", html)
         self.assertIn("styles.css", html)
         self.assertIn("app.js", html)
+        self.assertIn("briefready-logo.svg", html)
+        self.assertIn('rel="icon"', html)
+        self.assertIn('class="brand-lockup"', html)
+        self.assertIn('id="share-client-link-btn" class="btn btn-secondary btn-compact" disabled', html)
+        self.assertIn('id="copy-brief-btn" class="btn btn-subtle btn-compact" disabled', html)
+        self.assertIn(
+            '<div id="source-highlighted-text" class="source-highlighted-text is-empty">Generate a brief',
+            html,
+        )
+        self.assertNotIn("health-btn", html)
+        self.assertNotIn("API: Checking", html)
+
+        with self.client.get("/static/img/briefready-logo.svg") as logo_resp:
+            self.assertEqual(logo_resp.status_code, 200)
+            logo_svg = logo_resp.get_data(as_text=True)
+        self.assertIn("#194350", logo_svg)
+        self.assertIn("#FF8882", logo_svg)
 
         with self.client.get("/static/css/styles.css") as css_resp:
             self.assertEqual(css_resp.status_code, 200)

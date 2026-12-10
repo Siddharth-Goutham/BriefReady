@@ -8,7 +8,16 @@
 <div class="share-shell">
   <header class="topbar">
     <div class="brand-group">
-      <h1 class="brand-title">{{ app_name }}</h1>
+      <div class="brand-lockup">
+        <img
+          src="{{ url_for('static', filename='img/briefready-logo.svg') }}"
+          alt="{{ app_name }} logo"
+          class="brand-logo"
+          width="28"
+          height="28"
+        />
+        <h1 class="brand-title">{{ app_name }}</h1>
+      </div>
       <span class="brand-subtitle">Client Decision Link</span>
     </div>
     {% if share_data %}

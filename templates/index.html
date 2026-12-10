@@ -4,14 +4,17 @@
 <div class="page-shell">
   <header class="topbar">
     <div class="brand-group">
-      <h1 class="brand-title">{{ app_name }}</h1>
+      <div class="brand-lockup">
+        <img
+          src="{{ url_for('static', filename='img/briefready-logo.svg') }}"
+          alt="{{ app_name }} logo"
+          class="brand-logo"
+          width="28"
+          height="28"
+        />
+        <h1 class="brand-title">{{ app_name }}</h1>
+      </div>
       <span class="brand-subtitle">Client Scoping Workspace</span>
-    </div>
-
-    <div class="topbar-meta">
-      <button type="button" id="health-btn" class="status-tag" title="Check /health status">
-        API: Checking...
-      </button>
     </div>
   </header>
 
@@ -73,10 +76,10 @@
           </p>
         </div>
         <div class="header-actions-row">
-          <button type="button" id="share-client-link-btn" class="btn btn-secondary btn-compact">
+          <button type="button" id="share-client-link-btn" class="btn btn-secondary btn-compact" disabled>
             Share Client Link
           </button>
-          <button type="button" id="copy-brief-btn" class="btn btn-subtle btn-compact">
+          <button type="button" id="copy-brief-btn" class="btn btn-subtle btn-compact" disabled>
             Copy Brief
           </button>
         </div>
@@ -130,9 +133,7 @@
                 </button>
               </div>
             </div>
-            <div id="source-highlighted-text" class="source-highlighted-text">
-              Generate a brief to highlight verified Confirmed and Unclear quotes in the original message.
-            </div>
+            <div id="source-highlighted-text" class="source-highlighted-text is-empty">Generate a brief to highlight verified Confirmed and Unclear quotes in the original message.</div>
           </div>
         </section>
 

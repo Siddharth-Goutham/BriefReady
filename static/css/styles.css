@@ -98,14 +98,29 @@ textarea:focus-visible {
 
 .brand-group {
   display: flex;
-  align-items: baseline;
-  gap: 14px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+
+.brand-lockup {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.brand-logo {
+  width: 28px;
+  height: 28px;
+  display: block;
+  flex-shrink: 0;
 }
 
 .brand-title {
   margin: 0;
   font-size: 26px;
   font-weight: 600;
+  line-height: 1.1;
   letter-spacing: -0.01em;
   color: var(--teal-navy);
 }
@@ -116,6 +131,7 @@ textarea:focus-visible {
   font-style: italic;
   color: var(--teal-navy);
   opacity: 0.78;
+  padding-top: 3px;
 }
 
 .topbar-meta {
@@ -1100,6 +1116,14 @@ textarea:focus-visible {
   white-space: pre-wrap;
   word-break: break-word;
   color: var(--teal-navy);
+  text-align: left;
+  text-indent: 0;
+}
+
+.source-highlighted-text.is-empty {
+  white-space: normal;
+  opacity: 0.72;
+  font-style: italic;
 }
 
 .source-mark {
@@ -1404,7 +1428,7 @@ textarea:focus-visible {
 }
 
 .btn:disabled {
-  opacity: 0.55;
+  opacity: 0.45;
   cursor: not-allowed;
 }
 

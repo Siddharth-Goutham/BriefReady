@@ -5,10 +5,12 @@ from typing import Literal
 from services.builder_agents import BuilderRunResult
 from services.decision_slots import (
     DEFAULT_HOURLY_RATE,
+    DEFAULT_SLOTS_BY_ROLE,
     EFFORT_TABLES_BY_DOMAIN,
     SLOT_KEYWORDS_BY_DOMAIN,
     ProjectDomain,
     calculate_option_effort,
+    detect_project_domain,
     get_slot_label,
     get_slot_option_meta,
 )
@@ -128,6 +130,34 @@ def _passes_persistence_check(
     return True
 
 
+_FALLBACK_SLOT_PRIORITY: dict[ProjectDomain, tuple[str, ...]] = {
+    "digital_web": (
+        "ordering_payment",
+        "admin_editing",
+        "booking_scheduling",
+        "page_count",
+        "user_accounts",
+        "content_owner",
+        "revisions",
+        "hosting_domain",
+        "languages",
+        "acceptance_criteria",
+    ),
+    "product_order": (
+        "ordering_payment",
+        "admin_editing",
+        "booking_scheduling",
+        "page_count",
+        "content_owner",
+        "revisions",
+        "acceptance_criteria",
+        "user_accounts",
+        "hosting_domain",
+        "languages",
+    ),
+}
+
+
 class ForkEngine:
     """Deterministic engine comparing 3 builders' slot choices and ranking top 3 forks."""
 
@@ -144,11 +174,19 @@ class ForkEngine:
         hourly_rate: float = DEFAULT_HOURLY_RATE,
         stability_check: BuilderRunResult | None = None,
         domain: ProjectDomain | None = None,
+        fallback_mode: Literal["none", "partial_builders", "deterministic"] | None = None,
+        fallback_match_overrides: dict[str, tuple[set[tuple[Literal["unclear", "missing"], int]], tuple[Literal["unclear", "missing"], str, str]]] | None = None,
     ) -> ForkAnalysisResult:
         confirmed_list = confirmed or []
         unclear_list = unclear or []
         missing_list = missing or []
         has_step2_unresolved = bool(unclear_list or missing_list)
+        overrides = fallback_match_overrides or {}
+        resolved_fallback_mode: Literal["none", "partial_builders", "deterministic"] = (
+            fallback_mode
+            if fallback_mode is not None
+            else ("partial_builders" if getattr(builders, "partial_fallback", False) else "none")
+        )
 
         rate = float(hourly_rate) if hourly_rate > 0 else DEFAULT_HOURLY_RATE
         resolved_domain: ProjectDomain = domain or getattr(builders, "domain", "digital_web")
@@ -187,6 +225,8 @@ class ForkEngine:
                 missing_list,
                 domain=resolved_domain,
             )
+            if best_match is None and slot_name in overrides:
+                matched_keys, best_match = overrides[slot_name]
 
             if len(unique_options) == 1:
                 agreed_opt = unique_options[0]
@@ -313,4 +353,132 @@ class ForkEngine:
             unstated_consensus_missing=unstated_consensus_missing,
             remaining_unresolved_items=remaining_unresolved_items,
             filtered_noise_slots=filtered_noise_slots,
+            fallback_mode=resolved_fallback_mode,
+        )
+
+    def analyze_deterministic_fallback(
+        self,
+        *,
+        sanitized_text: str,
+        confirmed: list[ConfirmedItem] | None = None,
+        unclear: list[UnclearItem] | None = None,
+        missing: list[MissingItem] | None = None,
+        hourly_rate: float = DEFAULT_HOURLY_RATE,
+        domain: ProjectDomain | None = None,
+    ) -> ForkAnalysisResult:
+        """Build deterministic forks from Unclear/Missing scope items when LLMs fail."""
+        confirmed_list = confirmed or []
+        unclear_list = unclear or []
+        missing_list = missing or []
+        rate = float(hourly_rate) if hourly_rate > 0 else DEFAULT_HOURLY_RATE
+        resolved_domain: ProjectDomain = domain or detect_project_domain(
+            sanitized_text, [item.summary for item in confirmed_list]
+        )
+        table = EFFORT_TABLES_BY_DOMAIN[resolved_domain]
+
+        base = dict(DEFAULT_SLOTS_BY_ROLE["lean"])
+        lean_dict = dict(base)
+        typical_dict = dict(base)
+        thorough_dict = dict(base)
+
+        def _split_slot(slot_name: str) -> None:
+            opts = table[slot_name]
+            ordered = sorted(opts.keys(), key=lambda opt: (opts[opt].hours, opt))
+            if len(ordered) < 2:
+                return
+            lean_dict[slot_name] = ordered[0]
+            typical_dict[slot_name] = ordered[1] if len(ordered) >= 3 else ordered[0]
+            thorough_dict[slot_name] = ordered[-1]
+
+        covered_keys: set[tuple[Literal["unclear", "missing"], int]] = set()
+        split_slots: list[str] = []
+        overrides: dict[
+            str,
+            tuple[
+                set[tuple[Literal["unclear", "missing"], int]],
+                tuple[Literal["unclear", "missing"], str, str],
+            ],
+        ] = {}
+
+        if unclear_list or missing_list:
+            candidates: list[tuple[int, float, str, set, tuple]] = []
+            for slot_name, opts in table.items():
+                matched_keys, best_match = _match_slot_to_unresolved(
+                    slot_name, unclear_list, missing_list, domain=resolved_domain
+                )
+                if best_match is None:
+                    continue
+                ordered = sorted(opts.keys(), key=lambda opt: (opts[opt].hours, opt))
+                swing = opts[ordered[-1]].hours - opts[ordered[0]].hours
+                if swing <= 0:
+                    continue
+                priority = 1 if best_match[0] == "unclear" else 0
+                candidates.append((priority, swing, slot_name, matched_keys, best_match))
+
+            candidates.sort(key=lambda row: (-row[0], -row[1], row[2]))
+            for _, _, slot_name, matched_keys, best_match in candidates[: self.top_n]:
+                _split_slot(slot_name)
+                split_slots.append(slot_name)
+                covered_keys.update(matched_keys)
+
+            # Map remaining Unclear/Missing items onto unused unconfirmed slots if needed.
+            if len(split_slots) < self.top_n:
+                unresolved_queue: list[tuple[Literal["unclear", "missing"], int, str, str]] = [
+                    ("unclear", idx, item.topic, item.question)
+                    for idx, item in enumerate(unclear_list)
+                    if ("unclear", idx) not in covered_keys
+                ] + [
+                    ("missing", idx, item.topic, item.question)
+                    for idx, item in enumerate(missing_list)
+                    if ("missing", idx) not in covered_keys
+                ]
+                available_slots = [
+                    s
+                    for s in _FALLBACK_SLOT_PRIORITY[resolved_domain]
+                    if s not in split_slots and not _slot_is_grounded_in_confirmed(s, confirmed_list, domain=resolved_domain)
+                ] + [
+                    s for s in _FALLBACK_SLOT_PRIORITY[resolved_domain] if s not in split_slots
+                ]
+                for item_tuple, slot_name in zip(unresolved_queue, available_slots):
+                    if len(split_slots) >= self.top_n:
+                        break
+                    source, idx, topic, question = item_tuple
+                    _split_slot(slot_name)
+                    split_slots.append(slot_name)
+                    key_set = {(source, idx)}
+                    covered_keys.update(key_set)
+                    overrides[slot_name] = (key_set, (source, topic, question))
+        else:
+            # Standalone fallback when no Step 2 unclear/missing items were supplied.
+            lower_text = sanitized_text.lower()
+            keywords_map = SLOT_KEYWORDS_BY_DOMAIN.get(resolved_domain, {})
+            text_hits = [
+                slot_name
+                for slot_name in _FALLBACK_SLOT_PRIORITY[resolved_domain]
+                if any(kw in lower_text for kw in keywords_map.get(slot_name, ()))
+                and not _slot_is_grounded_in_confirmed(slot_name, confirmed_list, domain=resolved_domain)
+            ]
+            fallback_order = text_hits + [
+                s
+                for s in _FALLBACK_SLOT_PRIORITY[resolved_domain]
+                if s not in text_hits and not _slot_is_grounded_in_confirmed(s, confirmed_list, domain=resolved_domain)
+            ] + [s for s in _FALLBACK_SLOT_PRIORITY[resolved_domain] if s not in text_hits]
+            for slot_name in fallback_order[: self.top_n]:
+                _split_slot(slot_name)
+
+        builders = BuilderRunResult(
+            lean=DecisionSlots.model_validate(lean_dict),
+            typical=DecisionSlots.model_validate(typical_dict),
+            thorough=DecisionSlots.model_validate(thorough_dict),
+            domain=resolved_domain,
+        )
+        return self.analyze(
+            builders,
+            confirmed=confirmed_list,
+            unclear=unclear_list,
+            missing=missing_list,
+            hourly_rate=rate,
+            domain=resolved_domain,
+            fallback_mode="deterministic",
+            fallback_match_overrides=overrides,
         )

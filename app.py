@@ -216,28 +216,24 @@ def create_app(
                 unclear=unclear,
                 missing=missing,
             )
-        except BuilderAgentError as exc:
-            app.logger.warning("Fork builder run failed: %s", exc)
-            return (
-                jsonify(
-                    {
-                        "error": (
-                            "Scope fork comparison could not finish right now "
-                            "(the AI service was busy or returned an unexpected format). "
-                            "Please click Retry Forks."
-                        )
-                    }
-                ),
-                502,
+            analysis = active_engine.analyze(
+                builder_result,
+                confirmed=locked_confirmed,
+                unclear=unclear,
+                missing=missing,
+                hourly_rate=hourly_rate,
             )
-
-        analysis = active_engine.analyze(
-            builder_result,
-            confirmed=locked_confirmed,
-            unclear=unclear,
-            missing=missing,
-            hourly_rate=hourly_rate,
-        )
+        except BuilderAgentError as exc:
+            app.logger.warning(
+                "Fork builder run failed (%s); falling back to deterministic forks.", exc
+            )
+            analysis = active_engine.analyze_deterministic_fallback(
+                sanitized_text=guarded.sanitized_text,
+                confirmed=locked_confirmed,
+                unclear=unclear,
+                missing=missing,
+                hourly_rate=hourly_rate,
+            )
         return jsonify(analysis.model_dump())
 
     @app.post("/api/share")

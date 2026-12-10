@@ -467,7 +467,30 @@ class TestForksEndpointAndUI(unittest.TestCase):
         self.assertEqual(normalized.revisions, "one_round")
         self.assertEqual(normalized.acceptance_criteria, "checklist_qa")
 
-    def test_rate_limit_retry_recovers_and_502_error_is_clean(self):
+    def test_slot_normalization_fills_missing_slots_and_maps_fuzzy_keys(self):
+        from services.builder_agents import _extract_json_object
+
+        fenced = (
+            "Here is the JSON:\n```json\n"
+            + json.dumps(
+                {
+                    "Order & Payment Flow": "WhatsApp + 50% UPI advance",
+                    "Dietary & Add-On Options": "eggless batch",
+                }
+            )
+            + "\n```"
+        )
+        extracted = json.loads(_extract_json_object(fenced))
+        normalized = normalize_builder_slots(
+            extracted, domain="product_order", role="typical"
+        )
+        self.assertEqual(normalized.ordering_payment, "enquiry_form")
+        self.assertEqual(normalized.admin_editing, "basic_cms")
+        # Omitted slots filled cleanly with safe role defaults
+        self.assertEqual(normalized.revisions, "two_rounds")
+        self.assertEqual(normalized.acceptance_criteria, "checklist_qa")
+
+    def test_rate_limit_retry_partial_builders_and_deterministic_fallback(self):
         attempts = {"count": 0}
 
         class _RateLimitThenSuccessCompletions:
@@ -494,12 +517,57 @@ class TestForksEndpointAndUI(unittest.TestCase):
         self.assertEqual(attempts["count"], 2)
         self.assertEqual(res.provider, "primary")
 
-        # Now verify /api/forks returns a clean message (no raw Pydantic traceback) on failure
+        # 2 of 3 builders succeed (typical fails) -> still computes valid forks (HTTP 200)
+        partial_outputs = {
+            "lean": _slots_json(admin_editing="static_code", ordering_payment="enquiry_form"),
+            "typical": "invalid non-json response",
+            "thorough": _slots_json(
+                admin_editing="custom_dashboard",
+                ordering_payment="full_checkout",
+            ),
+        }
+        captured: list[dict] = []
+        lock = threading.Lock()
+        partial_provider = LLMProvider(
+            primary=ProviderEndpoint("primary", "https://p/v1", "k1", "m1"),
+            fallback=ProviderEndpoint("fallback", "https://f/v1", "k2", "m2"),
+            client_factory=lambda *_: _RoleRoutingClient(partial_outputs, captured, lock),
+        )
+        partial_app = create_app({"TESTING": True}, llm_provider=partial_provider)
+        partial_client = partial_app.test_client()
+        partial_resp = partial_client.post(
+            "/api/forks",
+            json={
+                "message": "Need a 2 kg cake; undecided on cupcakes/eggless and UPI payment.",
+                "unclear": [
+                    {
+                        "topic": "Cupcakes & Eggless",
+                        "summary": "Cupcakes/eggless undecided",
+                        "question": "Do you want 12 cupcakes or eggless option?",
+                        "quote": "cupcakes/eggless",
+                        "quote_verified": True,
+                    }
+                ],
+                "missing": [
+                    {
+                        "topic": "Payment Flow",
+                        "summary": "Payment method missing",
+                        "question": "How would you like to confirm advance payment?",
+                        "quote": None,
+                        "quote_verified": False,
+                    }
+                ],
+            },
+        )
+        self.assertEqual(partial_resp.status_code, 200)
+        partial_data = partial_resp.get_json()
+        self.assertEqual(partial_data["fallback_mode"], "partial_builders")
+        self.assertEqual(len(partial_data["forks"]), 2)
+
+        # All 3 builders fail -> deterministic fallback produces valid fork cards from Unclear/Missing
         class _BadCompletions:
             def create(self, **kwargs):
-                return SimpleNamespace(
-                    choices=[SimpleNamespace(message=SimpleNamespace(content="not json at all"))]
-                )
+                raise RuntimeError("Error code: 429 - Too Many Requests")
 
         class _BadClient:
             def __init__(self):
@@ -513,16 +581,36 @@ class TestForksEndpointAndUI(unittest.TestCase):
         app = create_app({"TESTING": True}, llm_provider=bad_provider)
         client = app.test_client()
 
-        html = client.get("/").get_data(as_text=True)
-        self.assertIn("retry-forks-btn", html)
-        self.assertIn("Retry Forks", html)
-
-        resp = client.post("/api/forks", json={"message": "Need a 5-page clinic site."})
-        self.assertEqual(resp.status_code, 502)
-        err = resp.get_json()["error"]
-        self.assertIn("Retry Forks", err)
-        self.assertNotIn("ValidationError", err)
-        self.assertNotIn("Traceback", err)
+        resp = client.post(
+            "/api/forks",
+            json={
+                "message": "Need a 2 kg cake for Saturday 6 PM IST. Not sure about cupcakes.",
+                "unclear": [
+                    {
+                        "topic": "Cupcakes & Eggless",
+                        "summary": "Cupcakes undecided",
+                        "question": "Do you want 12 matching cupcakes?",
+                        "quote": "Not sure about cupcakes",
+                        "quote_verified": True,
+                    }
+                ],
+                "missing": [
+                    {
+                        "topic": "Delivery vs Pickup",
+                        "summary": "Pickup or delivery unspecified",
+                        "question": "Bakery pickup or doorstep delivery?",
+                        "quote": None,
+                        "quote_verified": False,
+                    }
+                ],
+            },
+        )
+        self.assertEqual(resp.status_code, 200)
+        data = resp.get_json()
+        self.assertEqual(data["fallback_mode"], "deterministic")
+        self.assertEqual(data["domain"], "product_order")
+        self.assertGreaterEqual(len(data["forks"]), 2)
+        self.assertEqual(data["forks"][0]["decision_question"], "Do you want 12 matching cupcakes?")
 
 
 if __name__ == "__main__":

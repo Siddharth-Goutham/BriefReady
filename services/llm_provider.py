@@ -55,6 +55,7 @@ def _is_transient_rate_limit(exc: Exception) -> bool:
         "ratelimit" in name
         or "429" in text
         or "rate limit" in text
+        or "rate-limit" in text
         or "too many requests" in text
     )
 
@@ -78,12 +79,12 @@ class LLMProvider:
         if rate_limit_retries is not None:
             self.rate_limit_retries = max(0, int(rate_limit_retries))
         else:
-            self.rate_limit_retries = 1 if client_factory is None else 0
+            self.rate_limit_retries = 2 if client_factory is None else 0
         if retry_backoff_seconds is not None:
             self.retry_backoff_seconds = max(0.0, float(retry_backoff_seconds))
         else:
-            # Default to brief backoff for live APIs and zero sleep for injected mock clients.
-            self.retry_backoff_seconds = 0.5 if client_factory is None else 0.0
+            # Default to brief exponential backoff for live APIs and zero sleep for injected mock clients.
+            self.retry_backoff_seconds = 0.6 if client_factory is None else 0.0
 
     @classmethod
     def from_env(

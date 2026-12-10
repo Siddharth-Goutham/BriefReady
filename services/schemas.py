@@ -188,4 +188,5 @@ class ForkAnalysisResult(BaseModel):
     unstated_consensus_missing: list[UnstatedConsensusItem] = Field(default_factory=list)
     remaining_unresolved_items: list[RemainingUnresolvedItem] = Field(default_factory=list)
     filtered_noise_slots: list[str] = Field(default_factory=list)
+    fallback_mode: Literal["none", "partial_builders", "deterministic"] = "none"
 

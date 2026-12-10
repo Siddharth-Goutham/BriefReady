@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any, Iterable, Literal
 
@@ -439,6 +440,67 @@ def coerce_slot_option(
     return fallback_opt
 
 
+_SLOT_KEY_ALIAS_WORDS: dict[str, tuple[str, ...]] = {
+    "ordering_payment": ("ordering", "payment", "checkout", "order_flow", "upi"),
+    "user_accounts": ("user_account", "accounts", "login", "portal", "tracking", "order_update"),
+    "admin_editing": ("admin", "cms", "editing", "dietary", "add_on", "addon", "cupcake", "eggless"),
+    "page_count": ("page", "pages", "portion", "tier", "size", "weight", "scope"),
+    "booking_scheduling": ("booking", "schedul", "pickup", "delivery", "calendar", "fulfillment"),
+    "content_owner": ("content", "copy", "design", "inscription", "topper"),
+    "languages": ("language", "local", "bilingual", "card_message"),
+    "hosting_domain": ("hosting", "domain", "dns", "packaging", "cold_handling", "box"),
+    "revisions": ("revision", "tasting", "feedback", "rounds"),
+    "acceptance_criteria": ("acceptance", "allergen", "qa", "uat", "signoff"),
+}
+
+
+def _slugify_key(key: str) -> str:
+    # Convert camelCase or punctuation/spaces into lowercase snake_case.
+    spaced = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", key.strip())
+    return re.sub(r"[^a-z0-9]+", "_", spaced.lower()).strip("_")
+
+
+def _normalize_slot_keys(
+    candidate: dict[str, Any],
+    *,
+    domain: ProjectDomain = "digital_web",
+) -> tuple[dict[str, Any], int]:
+    """Map exact, label-derived, or fuzzy LLM keys onto the canonical 10 slot keys."""
+    normalized: dict[str, Any] = {}
+    label_to_slot = {
+        _slugify_key(label): slot
+        for slot, label in SLOT_LABELS_BY_DOMAIN.get(domain, SLOT_LABELS).items()
+    }
+    all_label_to_slot = {
+        _slugify_key(label): slot
+        for domain_labels in SLOT_LABELS_BY_DOMAIN.values()
+        for slot, label in domain_labels.items()
+    }
+
+    exact_matches = 0
+    for slot in EFFORT_TABLE:
+        if slot in candidate:
+            normalized[slot] = candidate[slot]
+            exact_matches += 1
+
+    fuzzy_matches = 0
+    for raw_key, raw_val in candidate.items():
+        if raw_key in EFFORT_TABLE:
+            continue
+        key_slug = _slugify_key(str(raw_key))
+        target_slot = label_to_slot.get(key_slug) or all_label_to_slot.get(key_slug)
+        if not target_slot:
+            for slot_name, alias_tokens in _SLOT_KEY_ALIAS_WORDS.items():
+                if key_slug == slot_name or any(tok in key_slug for tok in alias_tokens):
+                    target_slot = slot_name
+                    break
+        if target_slot and target_slot not in normalized:
+            normalized[target_slot] = raw_val
+            fuzzy_matches += 1
+
+    return normalized, exact_matches + fuzzy_matches
+
+
 def normalize_builder_slots(
     raw_payload: dict[str, Any],
     *,
@@ -455,16 +517,16 @@ def normalize_builder_slots(
             candidate = raw_payload[wrapper_key]
             break
 
-    matched_keys = sum(1 for key in EFFORT_TABLE if key in candidate)
-    if matched_keys < 3:
-        raise ValueError(
-            f"Builder JSON missing expected decision slot keys (found {matched_keys}/10)."
-        )
+    mapped, matched_keys = _normalize_slot_keys(candidate, domain=domain)
+    if matched_keys == 0:
+        lower_keys = {str(k).strip().lower() for k in candidate}
+        if lower_keys & {"error", "errors", "message", "detail"}:
+            raise ValueError("Builder JSON returned an error object instead of decision slots.")
 
     coerced = {
         slot: coerce_slot_option(
             slot,
-            candidate.get(slot),
+            mapped.get(slot),
             domain=domain,
             role=role,
         )

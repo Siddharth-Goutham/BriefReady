@@ -55,7 +55,6 @@
     loadSampleBtn: document.getElementById("load-sample-btn"),
     loadBakerySampleBtn: document.getElementById("load-bakery-sample-btn"),
     copyBriefBtn: document.getElementById("copy-brief-btn"),
-    healthBtn: document.getElementById("health-btn"),
     statusBanner: document.getElementById("status-banner"),
   };
 
@@ -75,6 +74,26 @@
   }
 
   function updateShareButtonState() {
+    const hasShareableBrief = Boolean(
+      lastExtraction || (els.briefContent && els.briefContent.value.trim())
+    );
+    const hasCopyableBrief = Boolean(els.briefContent && els.briefContent.value.trim());
+
+    if (els.copyBriefBtn) {
+      if (!hasCopyableBrief) {
+        const copyTimer = copyTimers.get(els.copyBriefBtn);
+        if (copyTimer) {
+          clearTimeout(copyTimer);
+          copyTimers.delete(els.copyBriefBtn);
+        }
+        els.copyBriefBtn.disabled = true;
+        els.copyBriefBtn.classList.remove("is-copied");
+        els.copyBriefBtn.textContent = "Copy Brief";
+      } else {
+        els.copyBriefBtn.disabled = false;
+      }
+    }
+
     if (!els.shareClientLinkBtn) return;
     if (isClientLocked()) {
       const existingTimer = copyTimers.get(els.shareClientLinkBtn);
@@ -90,9 +109,21 @@
       return;
     }
 
-    els.shareClientLinkBtn.disabled = false;
     els.shareClientLinkBtn.classList.remove("is-locked");
     els.shareClientLinkBtn.removeAttribute("title");
+    if (!hasShareableBrief) {
+      const existingTimer = copyTimers.get(els.shareClientLinkBtn);
+      if (existingTimer) {
+        clearTimeout(existingTimer);
+        copyTimers.delete(els.shareClientLinkBtn);
+      }
+      els.shareClientLinkBtn.disabled = true;
+      els.shareClientLinkBtn.classList.remove("is-copied");
+      els.shareClientLinkBtn.textContent = "Share Client Link";
+      return;
+    }
+
+    els.shareClientLinkBtn.disabled = false;
     if (!copyTimers.has(els.shareClientLinkBtn)) {
       els.shareClientLinkBtn.classList.remove("is-copied");
       els.shareClientLinkBtn.textContent = "Share Client Link";
@@ -110,6 +141,7 @@
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) {
         els.briefTitle.value = "";
+        updateShareButtonState();
         return;
       }
       const saved = JSON.parse(raw);
@@ -141,6 +173,7 @@
     } catch {
       els.briefTitle.value = "";
     }
+    updateShareButtonState();
   }
 
   function saveDraft() {
@@ -220,10 +253,12 @@
   function renderHighlightedSource(sourceText, confirmed, unclear) {
     els.sourceHighlightedText.innerHTML = "";
     if (!sourceText) {
+      els.sourceHighlightedText.classList.add("is-empty");
       els.sourceHighlightedText.textContent =
         "Generate a brief to highlight verified Confirmed and Unclear quotes in the original message.";
       return;
     }
+    els.sourceHighlightedText.classList.remove("is-empty");
 
     const spans = [];
     const addSpan = (item, variant) => {
@@ -905,6 +940,7 @@
       els.briefTitle.value = data.project_title || "Client Project Brief";
       els.briefContent.value = toPlainBriefText(data.brief_markdown || "");
       renderExtraction(data);
+      updateShareButtonState();
       activateTab("breakdown");
       saveDraft();
 
@@ -955,6 +991,7 @@
 
       els.briefContent.value = toPlainBriefText(data.content);
       els.refineInstruction.value = "";
+      updateShareButtonState();
       saveDraft();
       setStatus("Brief updated.");
     } catch (err) {
@@ -1122,23 +1159,6 @@
     await copyWithFeedback(els.copyQuestionsBtn, "Copy Questions", formatted);
   }
 
-  async function checkHealth() {
-    try {
-      const response = await fetch("/health");
-      const data = await response.json();
-      if (response.ok && data.status === "ok") {
-        const primary = data.providers?.primary?.configured;
-        const fallback = data.providers?.fallback?.configured;
-        const summary = primary || fallback ? "Ready" : "Unconfigured";
-        els.healthBtn.textContent = `API: ${summary}`;
-      } else {
-        els.healthBtn.textContent = "API: Error";
-      }
-    } catch {
-      els.healthBtn.textContent = "API: Offline";
-    }
-  }
-
   function applySample(sampleText, label) {
     els.clientMessage.value = sampleText;
     updateCharCounter();
@@ -1166,9 +1186,9 @@
     stopShareLockPolling();
     shareSlug = null;
     lockedShareData = null;
-    updateShareButtonState();
     renderExtraction(null);
     renderForks(null);
+    updateShareButtonState();
     activateTab("draft");
     updateCharCounter();
     localStorage.removeItem(STORAGE_KEY);
@@ -1210,6 +1230,7 @@
       });
       els.briefContent.value = base ? `${base}\n\n${forkLines.join("\n")}` : forkLines.join("\n");
     }
+    updateShareButtonState();
     saveDraft();
     activateTab("draft");
     setStatus("Updated Brief Draft with included forks.");
@@ -1229,17 +1250,17 @@
   els.shareClientLinkBtn.addEventListener("click", handleShareClientLink);
   els.copyBriefBtn.addEventListener("click", handleCopyBrief);
   els.copyQuestionsBtn.addEventListener("click", handleCopyQuestions);
-  els.healthBtn.addEventListener("click", checkHealth);
 
   els.clientMessage.addEventListener("input", () => {
     updateCharCounter();
     saveDraft();
   });
-  [els.briefTitle, els.briefContent].forEach((el) => {
-    el.addEventListener("input", saveDraft);
+  els.briefTitle.addEventListener("input", saveDraft);
+  els.briefContent.addEventListener("input", () => {
+    updateShareButtonState();
+    saveDraft();
   });
 
   loadDraft();
   updateCharCounter();
-  checkHealth();
 })();

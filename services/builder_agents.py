@@ -21,8 +21,9 @@ from services.input_guard import wrap_untrusted_text
 from services.llm_provider import LLMProvider, LLMProviderError
 from services.schemas import ConfirmedItem, DecisionSlots, MissingItem, UnclearItem
 
-_FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE | re.MULTILINE)
-_STAGGER_OFFSETS: dict[str, float] = {"lean": 0.0, "typical": 0.08, "thorough": 0.16}
+_FENCE_RE = re.compile(r"```(?:json)?\s*|\s*```", re.IGNORECASE)
+_TRAILING_COMMA_RE = re.compile(r",\s*([}\]])")
+_STAGGER_OFFSETS: dict[str, float] = {"lean": 0.0, "typical": 0.2, "thorough": 0.4}
 
 
 class BuilderAgentError(RuntimeError):
@@ -43,12 +44,14 @@ class _BuilderGraphState(TypedDict):
 
 @dataclass(frozen=True)
 class BuilderRunResult:
-    """Validated discrete slot selections from the 3 parallel builder agents."""
+    """Validated discrete slot selections from the parallel builder agents."""
 
     lean: DecisionSlots
     typical: DecisionSlots
     thorough: DecisionSlots
     domain: ProjectDomain = "digital_web"
+    partial_fallback: bool = False
+    failed_roles: tuple[str, ...] = ()
 
 
 _ROLE_GUIDANCE: dict[str, str] = {
@@ -68,14 +71,48 @@ _ROLE_GUIDANCE: dict[str, str] = {
 
 
 def _extract_json_object(raw_text: str) -> str:
-    cleaned = _FENCE_RE.sub("", raw_text).strip()
-    if cleaned.startswith("{") and cleaned.endswith("}"):
-        return cleaned
+    """Strip markdown code fences and isolate the outermost JSON object cleanly."""
+    cleaned = _FENCE_RE.sub("", raw_text or "").strip()
     start = cleaned.find("{")
+    if start == -1:
+        return cleaned
+
+    depth = 0
+    in_string = False
+    escape_next = False
+    for idx in range(start, len(cleaned)):
+        ch = cleaned[idx]
+        if escape_next:
+            escape_next = False
+            continue
+        if ch == "\\" and in_string:
+            escape_next = True
+            continue
+        if ch == '"':
+            in_string = not in_string
+            continue
+        if not in_string:
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    return _TRAILING_COMMA_RE.sub(r"\1", cleaned[start : idx + 1])
+
     end = cleaned.rfind("}")
-    if start != -1 and end != -1 and end > start:
-        return cleaned[start : end + 1]
-    return cleaned
+    if end > start:
+        return _TRAILING_COMMA_RE.sub(r"\1", cleaned[start : end + 1])
+    return _TRAILING_COMMA_RE.sub(r"\1", cleaned[start:])
+
+
+def _parse_builder_json(raw_text: str) -> dict:
+    json_text = _extract_json_object(raw_text)
+    parsed = json.loads(json_text)
+    if isinstance(parsed, list) and len(parsed) == 1 and isinstance(parsed[0], dict):
+        return parsed[0]
+    if not isinstance(parsed, dict):
+        raise ValueError("Builder output must be a JSON object.")
+    return parsed
 
 
 def _format_slot_guide(domain: ProjectDomain) -> str:
@@ -187,8 +224,7 @@ class ParallelBuilderGraph:
 
         def _validate(raw_content: str) -> None:
             parsed_box.clear()
-            json_text = _extract_json_object(raw_content)
-            raw_obj = json.loads(json_text)
+            raw_obj = _parse_builder_json(raw_content)
             parsed_box.append(normalize_builder_slots(raw_obj, domain=domain, role=role))
 
         try:
@@ -201,7 +237,7 @@ class ParallelBuilderGraph:
             if parsed_box:
                 slots = parsed_box[0]
             else:
-                raw_obj = json.loads(_extract_json_object(response.content))
+                raw_obj = _parse_builder_json(response.content)
                 slots = normalize_builder_slots(raw_obj, domain=domain, role=role)
             return {role: slots.model_dump()}
         except (LLMProviderError, ValidationError, ValueError, json.JSONDecodeError) as exc:
@@ -249,14 +285,33 @@ class ParallelBuilderGraph:
         }
         final_state = self._graph.invoke(initial_state)
         errors = final_state.get("errors") or []
-        if errors or not (
-            final_state.get("lean") and final_state.get("typical") and final_state.get("thorough")
-        ):
-            raise BuilderAgentError("; ".join(errors) or "One or more builders did not return slots.")
+        succeeded = {
+            role: final_state[role]
+            for role in ("lean", "typical", "thorough")
+            if final_state.get(role)
+        }
+        failed_roles = tuple(
+            role for role in ("lean", "typical", "thorough") if role not in succeeded
+        )
+
+        if len(succeeded) < 2:
+            raise BuilderAgentError(
+                "; ".join(errors) or "Fewer than 2 builders returned valid slots."
+            )
+
+        if len(succeeded) == 2:
+            if "typical" not in succeeded:
+                succeeded["typical"] = succeeded["lean"]
+            elif "thorough" not in succeeded:
+                succeeded["thorough"] = succeeded["typical"]
+            elif "lean" not in succeeded:
+                succeeded["lean"] = succeeded["typical"]
 
         return BuilderRunResult(
-            lean=DecisionSlots.model_validate(final_state["lean"]),
-            typical=DecisionSlots.model_validate(final_state["typical"]),
-            thorough=DecisionSlots.model_validate(final_state["thorough"]),
+            lean=DecisionSlots.model_validate(succeeded["lean"]),
+            typical=DecisionSlots.model_validate(succeeded["typical"]),
+            thorough=DecisionSlots.model_validate(succeeded["thorough"]),
             domain=resolved_domain,
+            partial_fallback=bool(failed_roles),
+            failed_roles=failed_roles,
         )
