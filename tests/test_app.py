@@ -145,6 +145,9 @@ class TestFlaskApp(unittest.TestCase):
         self.assertIn("#9dbeb8", css)
         self.assertIn("#ffc2b4", css)
         self.assertIn("#ff8882", css)
+        self.assertIn("--green-bg", css)
+        self.assertIn("--amber-bg", css)
+        self.assertIn("--blue-bg", css)
 
     def test_generate_brief_validation_and_fallback(self):
         bad_resp = self.client.post("/api/brief", json={"prompt": "   "})

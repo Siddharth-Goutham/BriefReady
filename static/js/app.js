@@ -237,12 +237,12 @@
     if (item.downgraded_from) {
       appendPill(head, `To be confirmed (was ${item.downgraded_from})`, "is-coral");
     } else if (variant === "confirmed" && item.quote_verified) {
-      appendPill(head, "Quote verified");
+      appendPill(head, "Quote verified", "is-confirmed");
     } else if (variant !== "confirmed") {
       appendPill(
         head,
         "To be confirmed",
-        variant === "unclear" ? "is-peach" : "is-coral"
+        variant === "unclear" ? "is-amber" : "is-coral"
       );
     }
 
@@ -421,15 +421,15 @@
     const renderedMissing = els.extractionGroups.querySelectorAll(".extraction-item.is-missing").length;
 
     els.gateSummary.innerHTML = "";
-    appendPill(els.gateSummary, `${renderedConfirmed} Confirmed`);
-    appendPill(els.gateSummary, `${renderedUnclear} Unclear`, "is-peach");
+    appendPill(els.gateSummary, `${renderedConfirmed} Confirmed`, "is-confirmed");
+    appendPill(els.gateSummary, `${renderedUnclear} Unclear`, "is-amber");
     appendPill(els.gateSummary, `${renderedMissing} Missing`, "is-coral");
 
     if (guard.emails_masked || guard.phones_masked) {
       appendPill(
         els.gateSummary,
         `Masked ${guard.emails_masked || 0} email, ${guard.phones_masked || 0} phone`,
-        "is-peach"
+        "is-blue"
       );
     }
     if (gate.downgraded_count || gate.rejected_count) {
