@@ -103,6 +103,8 @@
   };
 
   const maxChars = Number(els.clientMessage.dataset.maxChars) || 8000;
+  const DEFAULT_MESSAGE_PLACEHOLDER =
+    (els.clientMessage && els.clientMessage.getAttribute("placeholder")) || "";
   let lastExtraction = null;
   let forkAnalysis = null;
   let shareSlug = null;
@@ -150,6 +152,10 @@
     }
     if (!studioUnlocked) {
       selectedTemplateId = null;
+      selectedTemplateDomain = null;
+      if (els.clientMessage && DEFAULT_MESSAGE_PLACEHOLDER) {
+        els.clientMessage.placeholder = DEFAULT_MESSAGE_PLACEHOLDER;
+      }
     }
     els.templateChips.forEach((chip) => {
       const tmplId = chip.dataset.templateId;
@@ -1606,7 +1612,7 @@
     if (isClientLocked()) {
       updateShareButtonState();
       setStatus(
-        "Client choices are already locked for this brief. Click Clear or Generate Brief for a new request.",
+        "Client choices are already locked for this brief. Open Workspace → + New Client Brief to start a new request.",
         "accent"
       );
       return;
@@ -1635,7 +1641,7 @@
             [],
           forks: (forkAnalysis && forkAnalysis.forks) || [],
           hourly_rate: getHourlyRate(),
-          domain: (forkAnalysis && forkAnalysis.domain) || "digital_web",
+          domain: (forkAnalysis && forkAnalysis.domain) || selectedTemplateDomain || "digital_web",
           brief_draft: els.briefContent.value.trim(),
         }),
       });
@@ -1645,6 +1651,7 @@
         stopShareLockPolling();
         if (lastExtraction) renderExtraction(lastExtraction);
         if (forkAnalysis) renderForks(forkAnalysis);
+        applyWorkspaceLockReadOnlyState();
         updateShareButtonState();
         saveDraft();
         setStatus(data.error || "Client choices are already locked for this brief.", "accent");
@@ -1857,6 +1864,15 @@
       clearTimeout(persistTimer);
       persistTimer = null;
     }
+    if (forksPersistTimer) {
+      clearTimeout(forksPersistTimer);
+      forksPersistTimer = null;
+    }
+    selectedTemplateId = null;
+    selectedTemplateDomain = null;
+    if (els.clientMessage && DEFAULT_MESSAGE_PLACEHOLDER) {
+      els.clientMessage.placeholder = DEFAULT_MESSAGE_PLACEHOLDER;
+    }
     els.clientMessage.value = "";
     els.briefTitle.value = "";
     els.briefContent.value = "";
@@ -1873,6 +1889,7 @@
     editingForkSlots.clear();
     renderExtraction(null);
     renderForks(null);
+    renderTemplateSelectorUI();
     applyWorkspaceLockReadOnlyState();
     updateShareButtonState();
     renderManageClients();
@@ -2036,6 +2053,10 @@
       clearTimeout(persistTimer);
       persistTimer = null;
     }
+    if (forksPersistTimer) {
+      clearTimeout(forksPersistTimer);
+      forksPersistTimer = null;
+    }
     stopShareLockPolling();
     Object.keys(previewSides).forEach((key) => {
       delete previewSides[key];
@@ -2151,7 +2172,7 @@
           extraction_payload: lastExtraction,
           fork_analysis: forkAnalysis,
           hourly_rate: getHourlyRate(),
-          domain: (forkAnalysis && forkAnalysis.domain) || "digital_web",
+          domain: (forkAnalysis && forkAnalysis.domain) || selectedTemplateDomain || "digital_web",
           share_slug: shareSlug,
           checked_deliverables: checkedDeliverables,
         }),
@@ -2254,6 +2275,15 @@
       }
 
       stopShareLockPolling();
+      if (persistTimer) {
+        clearTimeout(persistTimer);
+        persistTimer = null;
+      }
+      if (forksPersistTimer) {
+        clearTimeout(forksPersistTimer);
+        forksPersistTimer = null;
+      }
+      editingForkSlots.clear();
       activeBriefStatus = "done";
       if (Array.isArray(data.briefs)) {
         workspaceBriefs = data.briefs;

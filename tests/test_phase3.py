@@ -227,7 +227,7 @@ class TestPhase3TemplatesForkEditorAndStudioBranding(unittest.TestCase):
         self.assertIn("Razorpay & UPI Checkout", pdf_text)
         self.assertIn("Automated Razorpay Checkout", pdf_text)
 
-        # Marking brief as Done freezes inline fork editing -> 409
+        # Marking brief as Done freezes inline fork editing & share modifications -> 409
         done_res = self.client.post(f"/api/briefs/{brief_key}/complete")
         self.assertEqual(done_res.status_code, 200)
         frozen_put = self.client.put(
@@ -235,6 +235,16 @@ class TestPhase3TemplatesForkEditorAndStudioBranding(unittest.TestCase):
             json={"forks": [], "hourly_rate": 1500},
         )
         self.assertEqual(frozen_put.status_code, 409)
+        frozen_share = self.client.post(
+            "/api/share",
+            json={
+                "brief_key": brief_key,
+                "slug": slug,
+                "project_title": brief["project_title"],
+                "brief_draft": brief["brief_draft"],
+            },
+        )
+        self.assertEqual(frozen_share.status_code, 409)
 
     def test_studio_company_name_branding_in_pdf_and_whatsapp_exports(self):
         self.assertEqual(

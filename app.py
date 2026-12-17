@@ -973,6 +973,21 @@ def create_app(
             return jsonify({"error": "Generate a brief or forks before sharing a client link."}), 400
 
         store: ShareStore = app.extensions["share_store"]
+        token = session.get("workspace_token")
+        brief_key_param = (payload.get("brief_key") or "").strip() or None
+        if token and brief_key_param:
+            linked_existing = demo_store.get_brief(token, brief_key_param)
+            if linked_existing and linked_existing.get("status") == "done":
+                return (
+                    jsonify(
+                        {
+                            "error": "This brief is marked as Done (read-only) and cannot be re-shared.",
+                            "code": "BRIEF_IMMUTABLE",
+                        }
+                    ),
+                    409,
+                )
+
         existing_slug = (payload.get("slug") or "").strip() or None
         if existing_slug:
             existing_record = store.get_share(existing_slug)
@@ -998,11 +1013,10 @@ def create_app(
             slug=existing_slug,
         )
         linked_brief = None
-        token = session.get("workspace_token")
         if token:
             linked_brief = demo_store.attach_share_slug(
                 token,
-                (payload.get("brief_key") or "").strip() or None,
+                brief_key_param,
                 record.slug,
                 project_title=project_title,
                 summary_text=summary_text,
