@@ -250,6 +250,82 @@ class TestBillingQuotaAndTestUpgrades(unittest.TestCase):
             self.assertNotIn("plan-status-pill", ws_html)
             self.assertIn('"plan_tier": "studio"', ws_html)
 
+    def test_judge_evaluation_mode_reset_to_starter_preserves_briefs_and_gates_features(self):
+        self.assertEqual(
+            self.client.post("/api/billing/reset-plan", json={"plan_tier": "starter"}).status_code,
+            401,
+        )
+        self.client.post("/api/auth/login", json=DEMO_ACCOUNT)
+
+        # Create 1 brief, upgrade to Studio, save studio branding
+        saved = self.client.post(
+            "/api/workspace/briefs",
+            json={
+                "project_title": "Judge Tier Evaluation Project",
+                "client_message": "Need a 4-page clinic website.",
+                "brief_draft": "CONFIRMED SCOPE\n• 4-page clinic website",
+            },
+        )
+        self.assertEqual(saved.status_code, 200)
+        brief_key = saved.get_json()["brief"]["brief_key"]
+
+        order = self.client.post(
+            "/api/billing/create-order", json={"plan_tier": "studio"}
+        ).get_json()
+        self.client.post(
+            "/api/billing/verify",
+            json={"mode": "simulated", "plan_tier": "studio", "order_id": order["order_id"]},
+        )
+        self.client.post(
+            "/api/billing/company", json={"company_name": "Eval Studio"}
+        )
+
+        studio_html = self.client.get("/").get_data(as_text=True)
+        self.assertIn("Judge Evaluation Mode", studio_html)
+        self.assertIn('id="reset-starter-btn"', studio_html)
+        self.assertEqual(
+            self.client.get(f"/api/briefs/{brief_key}/export/pdf").status_code, 200
+        )
+
+        # Switch to Pro directly -> brief preserved, Studio templates hidden, Pro export stays open
+        pro_res = self.client.post("/api/billing/reset-plan", json={"plan_tier": "pro"})
+        self.assertEqual(pro_res.status_code, 200)
+        self.assertEqual(pro_res.get_json()["billing"]["plan_tier"], "pro")
+        self.assertFalse(self.client.get("/api/templates").get_json()["allowed"])
+        self.assertEqual(
+            self.client.get(f"/api/briefs/{brief_key}/export/whatsapp").status_code, 200
+        )
+
+        # Reset back to Starter -> brief stays intact in SQLite, Studio/Pro features gated (403), and persists across refresh
+        reset_res = self.client.post("/api/billing/reset-plan", json={"plan_tier": "starter"})
+        self.assertEqual(reset_res.status_code, 200)
+        reset_data = reset_res.get_json()
+        self.assertTrue(reset_data["reset"])
+        self.assertEqual(reset_data["billing"]["plan_tier"], "starter")
+        self.assertEqual(reset_data["billing"]["monthly_used"], 1)
+
+        # Verify SQLite persisted 'starter' and kept the brief intact
+        conn = sqlite3.connect(self.db_path)
+        try:
+            plan_tier = conn.execute("SELECT plan_tier FROM workspace_accounts").fetchone()[0]
+            brief_cnt = conn.execute("SELECT COUNT(*) FROM workspace_briefs").fetchone()[0]
+        finally:
+            conn.close()
+        self.assertEqual(plan_tier, "starter")
+        self.assertEqual(brief_cnt, 1)
+
+        # Exports & inline fork edits return 403 on Starter, and refresh renders hidden template block
+        self.assertEqual(
+            self.client.get(f"/api/briefs/{brief_key}/export/pdf").status_code, 403
+        )
+        self.assertEqual(
+            self.client.put(f"/api/briefs/{brief_key}/forks", json={"forks": []}).status_code,
+            403,
+        )
+        starter_html = self.client.get("/").get_data(as_text=True)
+        self.assertIn('"plan_tier": "starter"', starter_html)
+        self.assertFalse(self.client.get("/api/templates").get_json()["allowed"])
+
 
 if __name__ == "__main__":
     unittest.main()

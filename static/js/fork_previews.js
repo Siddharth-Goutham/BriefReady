@@ -319,12 +319,109 @@
       }
     }
 
+    if (opt && opt.description && String(opt.description).trim()) {
+      body.appendChild(el("div", "preview-custom-desc", String(opt.description).trim()));
+    }
+
+    card.appendChild(body);
+    containerEl.appendChild(card);
+  }
+
+  function formatHours(val) {
+    const rounded = Math.round(Number(val || 0) * 10) / 10;
+    return Number.isInteger(rounded) ? `${rounded}h` : `${rounded.toFixed(1)}h`;
+  }
+
+  function describeOptionSummary(fork, opt, domain, params) {
+    const customDesc = opt && opt.description ? String(opt.description).trim() : "";
+    if (customDesc) return customDesc;
+
+    const optionKey = opt && opt.option ? String(opt.option) : "";
+    const slotKey = fork && fork.slot ? String(fork.slot) : "";
+    const isProduct = domain === "product_order";
+
+    const byOption = {
+      full_checkout: isProduct
+        ? `Online checkout for ${params.title} supporting UPI/GPay, Cards, and NetBanking.`
+        : "Online payment flow supporting UPI, Cards, and automated invoice confirmation.",
+      enquiry_form: isProduct
+        ? "WhatsApp order confirmation with a 50% UPI advance request."
+        : "Simple consultation enquiry form capturing name, phone, and service needed.",
+      live_calendar: isProduct
+        ? `Scheduled chilled-van delivery at ${params.timeIst} with setup included.`
+        : "Interactive calendar picker with live IST time-slot confirmation.",
+      request_callback: isProduct
+        ? `Pickup at ${params.timeIst} or local two-wheeler courier dispatch.`
+        : `Preferred IST callback window dropdown (e.g., ${params.timeIst}) without calendar sync.`,
+      member_portal: "Client account login with saved documents and order/project history.",
+      guest_checkout: "Private confirmation & status link via email/SMS—zero password friction.",
+      custom_dashboard: isProduct
+        ? `Includes matching add-ons and dietary customization for the ${params.weight} order.`
+        : "Full admin dashboard with role controls and lead/order management.",
+      basic_cms: isProduct
+        ? "Includes optional eggless or dietary batch customization alongside the main order."
+        : "Easy content editing to update headings, publish posts, and swap images.",
+      static_code: isProduct
+        ? "Standard preparation without separate dietary variants or add-on batches."
+        : "Clean static build managed by the developer with zero CMS overhead.",
+      one_pager: isProduct
+        ? `Focused single-tier presentation for ${params.title}.`
+        : "Single streamlined landing page covering key details and enquiry CTA.",
+      small_3_5: "Core 3–5 page structure (Home, Services, Contact) tailored for quick launch.",
+      medium_6_10: "Expanded 6–10 page site with dedicated About, Blog/Resources, FAQ, and Contact.",
+      large_10_plus: "Comprehensive 10+ page architecture with deep catalog and resource sections.",
+      multi_region: "Multi-language support across English, Hindi, and regional copy.",
+      bilingual: "Bilingual content flow in English and Hindi.",
+      none: isProduct
+        ? "Standard bakery counter pickup only—no scheduled delivery flow."
+        : "Not included in this phase to keep scope lean and timeline predictable.",
+    };
+
+    if (byOption[optionKey]) return byOption[optionKey];
+    const forkName = (fork && (fork.title || fork.slot_label)) || "this decision";
+    return `Selected for ${forkName}: ${formatHours(opt.hours)} estimated effort (${formatInr(opt.cost)}).`;
+  }
+
+  function renderCompactPreview(containerEl, fork, activeSide, context, onSelectSide) {
+    if (!containerEl || !fork) return;
+    containerEl.innerHTML = "";
+
+    const side = activeSide === "b" ? "b" : "a";
+    const opt = (side === "b" ? fork.option_b : fork.option_a) || {};
+    const domain = (context && context.domain) || "digital_web";
+    const params = extractContextParams(context);
+
+    const card = el("div", `preview-widget is-compact is-side-${side}`);
+    card.appendChild(buildOptionPillToggle(fork, side, onSelectSide));
+
+    const body = el("div", "preview-widget-body");
+    const titleRow = el("div", "preview-title-row");
+    const titleEl = el(
+      "div",
+      "preview-widget-title",
+      (opt.label || "").trim() || (side === "b" ? "Option B" : "Option A")
+    );
+    const badgeEl = el(
+      "span",
+      `preview-option-badge is-side-${side}`,
+      `${side === "b" ? "Option B" : "Option A"} · ${formatHours(opt.hours)} · ${formatInr(opt.cost)}`
+    );
+    titleRow.append(titleEl, badgeEl);
+
+    const descEl = el(
+      "p",
+      "preview-description-copy",
+      describeOptionSummary(fork, opt, domain, params)
+    );
+
+    body.append(titleRow, descEl);
     card.appendChild(body);
     containerEl.appendChild(card);
   }
 
   window.BriefReadyPreviews = {
     renderPreview,
+    renderCompactPreview,
     formatInr,
   };
 })();

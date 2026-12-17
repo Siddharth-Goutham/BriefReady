@@ -69,11 +69,13 @@ def build_whatsapp_summary(
     *,
     share_url: str | None = None,
     plan_tier: str = "pro",
+    company_name: str = "",
 ) -> dict[str, Any]:
     """Build a ready-to-paste WhatsApp summary for Pro/Studio workspaces."""
     title = (brief.get("project_title") or "").strip() or "Client Project Brief"
     status_code = brief.get("status") or "draft"
     status_label = _STATUS_LABELS.get(status_code, "Draft")
+    clean_company = " ".join((company_name or "").strip().split())
 
     extraction = ((brief.get("extraction_payload") or {}).get("extraction") or {})
     confirmed = extraction.get("confirmed") or []
@@ -90,7 +92,9 @@ def build_whatsapp_summary(
     brief_draft = (brief.get("brief_draft") or "").strip()
 
     lines: list[str] = []
-    if plan_tier == "studio":
+    if plan_tier == "studio" and clean_company:
+        lines.append(f"*{clean_company} — Project Scope*")
+    elif plan_tier == "studio":
         lines.append("*BriefReady Studio — Scope Summary*")
     else:
         lines.append("*BriefReady — Scope Summary*")
@@ -134,7 +138,7 @@ def build_whatsapp_summary(
         lines.append("*Scope Options & Pricing:*")
         for fork in forks:
             slot = fork.get("slot") or ""
-            slot_label = fork.get("slot_label") or slot or "Decision"
+            slot_label = fork.get("title") or fork.get("slot_label") or slot or "Decision"
             opt_a = fork.get("option_a") or {}
             opt_b = fork.get("option_b") or {}
             chosen_key = locked_choices.get(slot)
@@ -144,6 +148,8 @@ def build_whatsapp_summary(
                     f"• *{slot_label}:* {chosen.get('label', '')} "
                     f"({_format_hours(chosen.get('hours'))} · {_format_inr(chosen.get('cost'))}) [Chosen]"
                 )
+                if (chosen.get("description") or "").strip():
+                    lines.append(f"  _{chosen['description'].strip()}_")
             else:
                 lines.append(
                     f"• *{slot_label}:* {opt_a.get('label', '')} "
@@ -151,6 +157,10 @@ def build_whatsapp_summary(
                     f"vs. {opt_b.get('label', '')} "
                     f"({_format_hours(opt_b.get('hours'))} · {_format_inr(opt_b.get('cost'))})"
                 )
+                if (opt_a.get("description") or "").strip():
+                    lines.append(f"  - Option A: {opt_a['description'].strip()}")
+                if (opt_b.get("description") or "").strip():
+                    lines.append(f"  - Option B: {opt_b['description'].strip()}")
 
     if share_data.get("locked_at"):
         lines.append("")
@@ -186,9 +196,10 @@ def build_whatsapp_summary(
 
 
 class _ScopeAgreementPDF(FPDF):
-    def __init__(self, *, studio_branded: bool) -> None:
+    def __init__(self, *, studio_branded: bool, company_name: str = "") -> None:
         super().__init__(orientation="P", unit="mm", format="A4")
         self.studio_branded = studio_branded
+        self.company_name = " ".join((company_name or "").strip().split())
         self.set_auto_page_break(auto=True, margin=16)
         self.set_margins(16, 16, 16)
 
@@ -199,19 +210,25 @@ class _ScopeAgreementPDF(FPDF):
             self.set_text_color(255, 255, 255)
             self.set_xy(16, 4.5)
             self.set_font("Helvetica", "B", 12)
-            brand_line = (
-                "BRIEFREADY STUDIO  |  CLIENT SCOPE AGREEMENT"
-                if self.studio_branded
-                else "BRIEFREADY  |  CLIENT SCOPE AGREEMENT"
-            )
+            if self.studio_branded and self.company_name:
+                brand_line = f"{self.company_name}  |  CLIENT SCOPE AGREEMENT"
+            elif self.studio_branded:
+                brand_line = "BRIEFREADY STUDIO  |  CLIENT SCOPE AGREEMENT"
+            else:
+                brand_line = "BRIEFREADY  |  CLIENT SCOPE AGREEMENT"
             self.cell(0, 6, _pdf_safe(brand_line), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
             if self.studio_branded:
                 self.set_x(16)
                 self.set_font("Helvetica", "I", 8.5)
+                sub_line = (
+                    f"Issued by {self.company_name}"
+                    if self.company_name
+                    else "Prepared with Studio Agency Branding & Scoping Templates"
+                )
                 self.cell(
                     0,
                     5,
-                    _pdf_safe("Prepared with Studio Agency Branding & Scoping Templates"),
+                    _pdf_safe(sub_line),
                     new_x=XPos.LMARGIN,
                     new_y=YPos.NEXT,
                 )
@@ -222,7 +239,12 @@ class _ScopeAgreementPDF(FPDF):
         self.set_y(-12)
         self.set_font("Helvetica", "I", 8)
         self.set_text_color(100, 120, 126)
-        self.cell(0, 6, _pdf_safe(f"BriefReady Scope Agreement  |  Page {self.page_no()}"), align="C")
+        issuer = (
+            self.company_name
+            if (self.studio_branded and self.company_name)
+            else "BriefReady"
+        )
+        self.cell(0, 6, _pdf_safe(f"{issuer} Scope Agreement  |  Page {self.page_no()}"), align="C")
 
 
 def build_scope_agreement_pdf(
@@ -230,9 +252,11 @@ def build_scope_agreement_pdf(
     *,
     plan_tier: str = "pro",
     share_url: str | None = None,
+    company_name: str = "",
 ) -> bytes:
     """Render a clean, printable Branded PDF Scope Agreement using fpdf2."""
     studio_branded = plan_tier == "studio"
+    clean_company = " ".join((company_name or "").strip().split())
     title = (brief.get("project_title") or "").strip() or "Client Project Brief"
     status_code = brief.get("status") or "draft"
     status_label = _STATUS_LABELS.get(status_code, "Draft")
@@ -253,7 +277,7 @@ def build_scope_agreement_pdf(
     pricing_summary = brief.get("pricing_summary")
     brief_draft = (brief.get("brief_draft") or "").strip()
 
-    pdf = _ScopeAgreementPDF(studio_branded=studio_branded)
+    pdf = _ScopeAgreementPDF(studio_branded=studio_branded, company_name=clean_company)
     pdf.add_page()
     content_width = pdf.epw
 
@@ -376,7 +400,7 @@ def build_scope_agreement_pdf(
     if forks:
         for fork in forks:
             slot = fork.get("slot") or ""
-            slot_label = fork.get("slot_label") or slot or "Scope Fork"
+            slot_label = fork.get("title") or fork.get("slot_label") or slot or "Scope Fork"
             opt_a = fork.get("option_a") or {}
             opt_b = fork.get("option_b") or {}
             chosen_key = locked_choices.get(slot)
@@ -398,6 +422,11 @@ def build_scope_agreement_pdf(
                     f"({_format_hours(opt.get('hours'))} | {_format_inr_pdf(opt.get('cost'))}){marker}"
                 )
                 _write_block(5.2, line)
+                desc = (opt.get("description") or "").strip()
+                if desc:
+                    pdf.set_font("Helvetica", "I", 8.8)
+                    pdf.set_text_color(90, 110, 116)
+                    _write_block(4.6, f"    {desc}")
             pdf.ln(1.2)
     else:
         pdf.set_font("Helvetica", "I", 9.5)

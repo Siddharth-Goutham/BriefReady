@@ -301,3 +301,45 @@ class ShareStore:
             )
 
         return self.get_share(slug)
+
+    def update_share_forks(
+        self,
+        slug: str,
+        *,
+        forks: list[dict[str, Any]],
+        hourly_rate: float,
+        domain: str | None = None,
+    ) -> SharedBriefRecord | None:
+        """Update forks & hourly rate for an unlocked /share/<slug> record."""
+        if not slug:
+            return None
+        now = _utc_and_ist_timestamp()
+        with self._connect() as conn:
+            existing = conn.execute(
+                "SELECT * FROM shared_briefs WHERE slug = ?",
+                (slug,),
+            ).fetchone()
+            if existing is None:
+                return None
+            if existing["locked_at"]:
+                raise ValueError("Client choices are already locked for this brief.")
+            next_domain = (domain or existing["domain"] or "digital_web").strip() or "digital_web"
+            conn.execute(
+                """
+                UPDATE shared_briefs
+                SET forks_json = ?,
+                    hourly_rate = ?,
+                    domain = ?,
+                    updated_at = ?
+                WHERE slug = ?
+                """,
+                (
+                    json.dumps(forks, ensure_ascii=False),
+                    float(hourly_rate),
+                    next_domain,
+                    now,
+                    slug,
+                ),
+            )
+        return self.get_share(slug)
+

@@ -19,6 +19,7 @@ from services.decision_slots import DEFAULT_HOURLY_RATE
 from services.demo_store import (
     DEMO_ACCOUNT,
     DEMO_WORKSPACE_TOKEN,
+    DOMAIN_TEMPLATES,
     PLAN_CATALOG,
     DemoStore,
     QuotaExceededError,
@@ -145,6 +146,7 @@ def create_app(
                 "user_email": email,
                 "briefs": briefs,
                 "billing": billing,
+                "templates": list(DOMAIN_TEMPLATES.values()),
             }
         return {
             "active": False,
@@ -152,6 +154,7 @@ def create_app(
             "user_email": None,
             "briefs": [],
             "billing": None,
+            "templates": list(DOMAIN_TEMPLATES.values()),
         }
 
     @app.get("/")
@@ -380,7 +383,10 @@ def create_app(
             else None
         )
         pdf_bytes = build_scope_agreement_pdf(
-            brief, plan_tier=billing["plan_tier"], share_url=share_url
+            brief,
+            plan_tier=billing["plan_tier"],
+            share_url=share_url,
+            company_name=billing.get("company_name") or "",
         )
         filename = safe_pdf_filename(brief.get("project_title"))
         return Response(
@@ -426,8 +432,122 @@ def create_app(
         )
         return jsonify(
             build_whatsapp_summary(
-                brief, share_url=share_url, plan_tier=billing["plan_tier"]
+                brief,
+                share_url=share_url,
+                plan_tier=billing["plan_tier"],
+                company_name=billing.get("company_name") or "",
             )
+        )
+
+    @app.get("/api/templates")
+    def list_domain_templates():
+        token = session.get("workspace_token")
+        if not token:
+            return jsonify({"error": "Authentication required."}), 401
+        key_id, key_secret = _razorpay_credentials()
+        billing = demo_store.get_billing_status(
+            token, razorpay_configured=bool(key_id and key_secret)
+        )
+        return jsonify(
+            {
+                "templates": list(DOMAIN_TEMPLATES.values()),
+                "allowed": billing["plan_tier"] == "studio",
+                "billing": billing,
+            }
+        )
+
+    @app.put("/api/briefs/<brief_key>/forks")
+    @app.put("/api/workspace/briefs/<brief_key>/forks")
+    def update_workspace_brief_forks(brief_key: str):
+        token = session.get("workspace_token")
+        if not token:
+            return jsonify({"error": "Authentication required."}), 401
+        key_id, key_secret = _razorpay_credentials()
+        billing = demo_store.get_billing_status(
+            token, razorpay_configured=bool(key_id and key_secret)
+        )
+        if billing["plan_tier"] not in ("pro", "studio"):
+            return (
+                jsonify(
+                    {
+                        "error": "Upgrade to Pro (₹199/mo) to edit or add custom forks inline.",
+                        "code": "PLAN_UPGRADE_REQUIRED",
+                        "required_plan": "pro",
+                        "billing": billing,
+                    }
+                ),
+                403,
+            )
+
+        payload = request.get_json(silent=True) or {}
+        forks_payload = payload.get("forks")
+        if not isinstance(forks_payload, list):
+            return jsonify({"error": "forks list is required."}), 400
+        raw_rate = payload.get("hourly_rate")
+        try:
+            hourly_rate = float(raw_rate) if raw_rate is not None else None
+        except (TypeError, ValueError):
+            return jsonify({"error": "hourly_rate must be a valid number."}), 400
+        if hourly_rate is not None and hourly_rate <= 0:
+            return jsonify({"error": "hourly_rate must be greater than zero."}), 400
+        domain = payload.get("domain")
+
+        try:
+            updated = demo_store.update_brief_forks(
+                token,
+                brief_key,
+                forks=forks_payload,
+                hourly_rate=hourly_rate,
+                domain=str(domain).strip() if domain else None,
+            )
+        except ValueError as exc:
+            return jsonify({"error": str(exc), "code": "BRIEF_IMMUTABLE"}), 409
+
+        if updated is None:
+            return jsonify({"error": "Brief not found."}), 404
+
+        return jsonify(
+            {
+                "brief": updated,
+                "briefs": demo_store.list_workspace_briefs(token),
+                "billing": billing,
+            }
+        )
+
+    @app.post("/api/billing/company")
+    @app.post("/api/workspace/company")
+    def update_studio_company():
+        token = session.get("workspace_token")
+        if not token:
+            return jsonify({"error": "Authentication required."}), 401
+        key_id, key_secret = _razorpay_credentials()
+        rzp_configured = bool(key_id and key_secret)
+        payload = request.get_json(silent=True) or {}
+        company_name = str(payload.get("company_name") or "")
+        try:
+            updated_billing = demo_store.update_company_name(
+                token, company_name, razorpay_configured=rzp_configured
+            )
+        except PermissionError as exc:
+            billing = demo_store.get_billing_status(
+                token, razorpay_configured=rzp_configured
+            )
+            return (
+                jsonify(
+                    {
+                        "error": str(exc),
+                        "code": "PLAN_UPGRADE_REQUIRED",
+                        "required_plan": "studio",
+                        "billing": billing,
+                    }
+                ),
+                403,
+            )
+        return jsonify(
+            {
+                "company_name": updated_billing.get("company_name") or "",
+                "billing": updated_billing,
+            }
         )
 
     @app.get("/api/billing/status")
@@ -501,6 +621,22 @@ def create_app(
             return jsonify({"error": "Authentication required."}), 401
         payload = request.get_json(silent=True) or {}
         plan_tier = (payload.get("plan_tier") or "").strip().lower()
+        key_id, key_secret = _razorpay_credentials()
+        rzp_configured = bool(key_id and key_secret)
+
+        if plan_tier == "starter" and request.path == "/api/billing/upgrade":
+            billing = demo_store.reset_plan_tier(
+                token, "starter", razorpay_configured=rzp_configured
+            )
+            return jsonify(
+                {
+                    "upgraded": False,
+                    "reset": True,
+                    "mode": "judge_eval",
+                    "billing": billing,
+                }
+            )
+
         if plan_tier not in ("pro", "studio"):
             return jsonify({"error": "Select a valid paid plan ('pro' or 'studio')."}), 400
 
@@ -508,9 +644,6 @@ def create_app(
         payment_id = (payload.get("razorpay_payment_id") or payload.get("payment_id") or "").strip()
         signature = (payload.get("razorpay_signature") or payload.get("signature") or "").strip()
         mode = (payload.get("mode") or "").strip().lower()
-
-        key_id, key_secret = _razorpay_credentials()
-        rzp_configured = bool(key_id and key_secret)
 
         if rzp_configured and (mode == "razorpay" or signature):
             if not order_id or not payment_id or not signature:
@@ -539,6 +672,30 @@ def create_app(
             {
                 "upgraded": True,
                 "mode": verified_mode,
+                "billing": billing,
+            }
+        )
+
+    @app.post("/api/billing/reset-plan")
+    def billing_reset_plan():
+        token = session.get("workspace_token")
+        if not token:
+            return jsonify({"error": "Authentication required."}), 401
+        payload = request.get_json(silent=True) or {}
+        plan_tier = (payload.get("plan_tier") or "starter").strip().lower()
+        if plan_tier not in PLAN_CATALOG:
+            return jsonify({"error": "Select a valid plan tier ('starter', 'pro', or 'studio')."}), 400
+        key_id, key_secret = _razorpay_credentials()
+        billing = demo_store.reset_plan_tier(
+            token,
+            plan_tier,
+            razorpay_configured=bool(key_id and key_secret),
+        )
+        return jsonify(
+            {
+                "reset": plan_tier == "starter",
+                "mode": "judge_eval",
+                "plan_tier": billing["plan_tier"],
                 "billing": billing,
             }
         )

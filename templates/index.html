@@ -17,6 +17,63 @@
       <span class="brand-subtitle">Client Scoping Workspace</span>
     </div>
     <div class="topbar-meta">
+      <div
+        id="studio-brand-wrap"
+        class="studio-brand-wrap"
+        {% if not demo_bootstrap.billing or demo_bootstrap.billing.plan_tier != 'studio' %}hidden{% endif %}
+      >
+        <button
+          type="button"
+          id="studio-brand-btn"
+          class="btn btn-secondary btn-compact studio-brand-btn"
+          aria-expanded="false"
+          aria-controls="studio-brand-popover"
+        >
+          <span id="studio-brand-btn-label" class="studio-brand-btn-label">{% if demo_bootstrap.billing and demo_bootstrap.billing.company_name %}Studio Brand: {{ demo_bootstrap.billing.company_name }}{% else %}Studio Brand{% endif %}</span>
+        </button>
+
+        <div
+          id="studio-brand-popover"
+          class="studio-brand-popover"
+          role="dialog"
+          aria-label="Studio branding settings"
+          hidden
+        >
+          <div class="studio-brand-popover-head">
+            <span class="step-tag">Studio Branding</span>
+            <button
+              type="button"
+              id="studio-brand-close-btn"
+              class="btn btn-subtle btn-compact drawer-close-btn"
+              aria-label="Close Studio Brand popover"
+            >
+              ✕
+            </button>
+          </div>
+          <label class="studio-brand-field" for="studio-company-input">
+            <span class="field-label">Studio / Agency Name</span>
+            <input
+              type="text"
+              id="studio-company-input"
+              class="input studio-company-input"
+              maxlength="100"
+              placeholder="e.g., PixelCraft Studio"
+            />
+          </label>
+          <p class="studio-brand-help">
+            Shown on Branded PDFs &amp; WhatsApp exports.
+          </p>
+          <div class="studio-brand-actions">
+            <button type="button" id="studio-brand-cancel-btn" class="btn btn-subtle btn-compact">
+              Cancel
+            </button>
+            <button type="button" id="save-company-btn" class="btn btn-primary btn-compact">
+              Save
+            </button>
+          </div>
+        </div>
+      </div>
+
       <button type="button" id="pricing-btn" class="btn btn-secondary btn-compact">
         Pricing
       </button>
@@ -56,6 +113,33 @@
               Sample: Cake Order
             </button>
           </div>
+        </div>
+
+        <div
+          id="template-selector-row"
+          class="template-selector-row"
+          aria-label="Domain scoping templates"
+          {% if not demo_bootstrap.billing or demo_bootstrap.billing.plan_tier != 'studio' %}hidden{% endif %}
+        >
+          <div class="template-selector-header">
+            <span class="template-selector-label">Domain Template</span>
+            <span id="template-studio-badge" class="pill pill-studio-lock is-unlocked">Studio</span>
+          </div>
+          <div id="template-buttons-group" class="template-buttons-group">
+            <button type="button" class="btn btn-compact template-chip" data-template-id="web_app" aria-pressed="false">
+              Web / App Development
+            </button>
+            <button type="button" class="btn btn-compact template-chip" data-template-id="design_branding" aria-pressed="false">
+              Design / Branding
+            </button>
+            <button type="button" class="btn btn-compact template-chip" data-template-id="custom_orders" aria-pressed="false">
+              Custom Orders / Events
+            </button>
+            <button type="button" class="btn btn-compact template-chip" data-template-id="consulting" aria-pressed="false">
+              Consulting
+            </button>
+          </div>
+          <div id="template-hint-bar" class="template-hint-bar" hidden></div>
         </div>
 
         <label class="field-group" for="client-message">
@@ -220,6 +304,9 @@
                 />
               </label>
               <div class="forks-actions">
+                <button type="button" id="add-fork-btn" class="btn btn-secondary btn-compact">
+                  + Add Fork
+                </button>
                 <button type="button" id="refresh-forks-btn" class="btn btn-subtle btn-compact">
                   Re-run
                 </button>
@@ -416,6 +503,15 @@
             Upgrade to Studio (₹499/mo)
           </button>
         </article>
+      </div>
+
+      <div id="judge-eval-banner" class="judge-eval-banner">
+        <p class="judge-eval-note">
+          <strong>Judge Evaluation Mode</strong> — Instant plan switching and simulated checkout are enabled strictly for hackathon judging purposes. No real payment is charged.
+        </p>
+        <button type="button" id="reset-starter-btn" class="btn btn-subtle btn-compact" hidden>
+          Reset to Starter (₹0)
+        </button>
       </div>
 
       <div id="simulated-checkout-box" class="simulated-checkout-box" hidden>

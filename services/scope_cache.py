@@ -142,3 +142,12 @@ class ScopeCacheStore:
 
     def set_forks(self, cache_key: str, payload: dict[str, Any]) -> None:
         self._set("forks_cache", self._forks_mem, cache_key, payload)
+
+    def clear(self) -> None:
+        """Clear cached extractions and forks from memory and database tables."""
+        with self._lock:
+            self._extract_mem.clear()
+            self._forks_mem.clear()
+            with self._connect() as conn:
+                conn.execute("DELETE FROM extraction_cache")
+                conn.execute("DELETE FROM forks_cache")

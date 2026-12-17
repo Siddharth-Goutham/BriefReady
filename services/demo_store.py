@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import secrets
 import time
 from contextlib import contextmanager
@@ -60,6 +61,71 @@ PLAN_CATALOG: dict[str, dict[str, Any]] = {
         ],
     },
 }
+
+DOMAIN_TEMPLATES: dict[str, dict[str, Any]] = {
+    "web_app": {
+        "id": "web_app",
+        "label": "Web / App Development",
+        "domain": "digital_web",
+        "default_hourly_rate": 1200,
+        "placeholder": (
+            "Example: Hi! We need a responsive web app for our clinic/storefront with clean landing pages, "
+            "user login, enquiry/booking flow, and Razorpay checkout within 3 weeks. Budget around ₹55,000..."
+        ),
+        "helper_text": "Tuned for responsive pages, auth/CMS forks, and payment scope.",
+        "hints": [
+            "Starter forks: Auth & Accounts, Admin CMS, Payments & Hosting",
+            "Checklist focus: Responsive UI, staging link, repository handover",
+        ],
+    },
+    "design_branding": {
+        "id": "design_branding",
+        "label": "Design / Branding",
+        "domain": "digital_web",
+        "default_hourly_rate": 1500,
+        "placeholder": (
+            "Example: Looking for a complete brand identity refresh—logo variations, typography & colour guide, "
+            "5 packaging labels, and Figma social templates before our launch on the 25th. Budget ₹40,000..."
+        ),
+        "helper_text": "Tuned for brand concepts, packaging labels, and source file handover.",
+        "hints": [
+            "Starter forks: Concept Count (2 vs 4), Motion/Social Kit, Source Files (Figma/AI)",
+            "Checklist focus: Print/web exports, brand book PDF, included revision rounds",
+        ],
+    },
+    "custom_orders": {
+        "id": "custom_orders",
+        "label": "Custom Orders / Events",
+        "domain": "product_order",
+        "default_hourly_rate": 800,
+        "placeholder": (
+            "Example: Need 60 custom corporate gift hampers & dessert boxes for our Bengaluru team offsite on 18 Nov "
+            "(delivery 2:00 PM IST). Eggless/veg options and branded ribbon tags please. Budget around ₹35,000..."
+        ),
+        "helper_text": "Tuned for unit quantities, dietary/spec variants, and IST delivery slots.",
+        "hints": [
+            "Starter forks: Customization Tier, Premium Packaging, Rush Delivery / Setup",
+            "Checklist focus: Exact unit/guest count, dietary/material specs, delivery slot",
+        ],
+    },
+    "consulting": {
+        "id": "consulting",
+        "label": "Consulting",
+        "domain": "digital_web",
+        "default_hourly_rate": 2000,
+        "placeholder": (
+            "Example: Seeking a 4-week product & operations audit for our B2B team—stakeholder discovery calls, "
+            "funnel teardown, SOP playbook, and a 30-day rollout roadmap starting Monday IST..."
+        ),
+        "helper_text": "Tuned for discovery workshops, SOP playbooks, and retainer options.",
+        "hints": [
+            "Starter forks: Async Audit vs Live Workshops, SOP Depth, Post-Audit Retainer",
+            "Checklist focus: Stakeholder availability, analytics access, weekly readout",
+        ],
+    },
+}
+
+_FORK_SLOT_RE = re.compile(r"[^a-z0-9_]+")
 
 
 def _current_year_month() -> str:
@@ -801,6 +867,7 @@ class DemoStore:
                     workspace_token TEXT PRIMARY KEY,
                     email TEXT NOT NULL,
                     plan_tier TEXT NOT NULL DEFAULT 'starter',
+                    company_name TEXT,
                     razorpay_order_id TEXT,
                     razorpay_payment_id TEXT,
                     upgraded_at TEXT,
@@ -816,6 +883,9 @@ class DemoStore:
                 conn.execute(
                     "ALTER TABLE workspace_briefs ADD COLUMN IF NOT EXISTS created_ym TEXT"
                 )
+                conn.execute(
+                    "ALTER TABLE workspace_accounts ADD COLUMN IF NOT EXISTS company_name TEXT"
+                )
             else:
                 cols = {
                     row["name"]
@@ -828,6 +898,14 @@ class DemoStore:
                 if "created_ym" not in cols:
                     conn.execute(
                         "ALTER TABLE workspace_briefs ADD COLUMN created_ym TEXT"
+                    )
+                acc_cols = {
+                    row["name"]
+                    for row in conn.execute("PRAGMA table_info(workspace_accounts)").fetchall()
+                }
+                if "company_name" not in acc_cols:
+                    conn.execute(
+                        "ALTER TABLE workspace_accounts ADD COLUMN company_name TEXT"
                     )
             conn.execute(
                 "UPDATE workspace_briefs SET created_ym = ? WHERE created_ym IS NULL",
@@ -901,6 +979,8 @@ class DemoStore:
         remaining = max(0, monthly_limit - monthly_used) if monthly_limit is not None else None
         quota_exceeded = bool(monthly_limit is not None and monthly_used >= monthly_limit)
 
+        company_name = ((acc["company_name"] if acc and "company_name" in acc.keys() else "") or "").strip()
+
         return {
             "workspace_token": workspace_token,
             "plan_tier": tier,
@@ -912,6 +992,7 @@ class DemoStore:
             "quota_exceeded": quota_exceeded,
             "year_month": ym,
             "razorpay_configured": bool(razorpay_configured),
+            "company_name": company_name,
             "upgraded_at": acc["upgraded_at"] if acc else None,
             "razorpay_order_id": acc["razorpay_order_id"] if acc else None,
             "razorpay_payment_id": acc["razorpay_payment_id"] if acc else None,
@@ -954,6 +1035,9 @@ class DemoStore:
             raise ValueError(f"Unsupported plan tier '{plan_tier}'.")
         now = _utc_and_ist_timestamp()
         self.ensure_workspace_account(workspace_token)
+        upgraded_at = now if plan_tier in ("pro", "studio") else None
+        order_val = razorpay_order_id if plan_tier in ("pro", "studio") else None
+        payment_val = razorpay_payment_id if plan_tier in ("pro", "studio") else None
         with self._connect() as conn:
             conn.execute(
                 """
@@ -967,15 +1051,29 @@ class DemoStore:
                 """,
                 (
                     plan_tier,
-                    razorpay_order_id,
-                    razorpay_payment_id,
-                    now,
+                    order_val,
+                    payment_val,
+                    upgraded_at,
                     now,
                     workspace_token,
                 ),
             )
         return self.get_billing_status(
             workspace_token, razorpay_configured=razorpay_configured
+        )
+
+    def reset_plan_tier(
+        self,
+        workspace_token: str,
+        plan_tier: str = "starter",
+        *,
+        razorpay_configured: bool = False,
+    ) -> dict[str, Any]:
+        """Switch/reset workspace plan tier while preserving existing briefs."""
+        return self.upgrade_plan(
+            workspace_token,
+            plan_tier,
+            razorpay_configured=razorpay_configured,
         )
 
     def _row_to_dict(self, row: Any) -> dict[str, Any]:
@@ -1356,4 +1454,211 @@ class DemoStore:
                 (now, existing["brief_id"]),
             )
         return self.get_brief(workspace_token, brief_key)
+
+    def update_company_name(
+        self,
+        workspace_token: str,
+        company_name: str,
+        *,
+        razorpay_configured: bool = False,
+    ) -> dict[str, Any]:
+        """Save Studio company/agency branding name for the active workspace."""
+        billing = self.get_billing_status(
+            workspace_token, razorpay_configured=razorpay_configured
+        )
+        if billing["plan_tier"] != "studio":
+            raise PermissionError(
+                "Upgrade to Studio (₹499/mo) to set custom studio branding."
+            )
+        clean_name = " ".join((company_name or "").strip().split())[:100]
+        now = _utc_and_ist_timestamp()
+        with self._connect() as conn:
+            conn.execute(
+                """
+                UPDATE workspace_accounts
+                SET company_name = ?, updated_at = ?
+                WHERE workspace_token = ?
+                """,
+                (clean_name, now, workspace_token),
+            )
+        return self.get_billing_status(
+            workspace_token, razorpay_configured=razorpay_configured
+        )
+
+    def update_brief_forks(
+        self,
+        workspace_token: str,
+        brief_key: str,
+        *,
+        forks: list[dict[str, Any]],
+        hourly_rate: float | None = None,
+        domain: str | None = None,
+    ) -> dict[str, Any] | None:
+        """Persist inline-edited / added / deleted forks for an unlocked, non-done brief."""
+        if not workspace_token or not brief_key:
+            return None
+        with self._connect() as conn:
+            existing = conn.execute(
+                """
+                SELECT * FROM workspace_briefs
+                WHERE workspace_token = ? AND brief_key = ?
+                """,
+                (workspace_token, brief_key),
+            ).fetchone()
+            if existing is None:
+                return None
+
+            slug = existing["share_slug"]
+            share_record = self._share_store.get_share(slug) if slug else None
+            if existing["status"] in ("done", "locked") or (
+                share_record and share_record.locked_at
+            ):
+                raise ValueError("Cannot edit forks on a locked or completed brief.")
+
+            existing_analysis = (
+                json.loads(existing["fork_analysis_json"])
+                if existing["fork_analysis_json"]
+                else {}
+            )
+            resolved_rate = float(
+                hourly_rate
+                if hourly_rate is not None and float(hourly_rate) > 0
+                else (existing["hourly_rate"] or 1000.0)
+            )
+            resolved_domain = (
+                (domain or existing["domain"] or "digital_web").strip()
+                or "digital_web"
+            )
+
+            normalized_forks: list[dict[str, Any]] = []
+            used_slots: set[str] = set()
+            for idx, raw_fork in enumerate(forks):
+                if not isinstance(raw_fork, dict):
+                    continue
+                raw_slot = str(raw_fork.get("slot") or f"custom_{idx + 1}").strip().lower()
+                clean_slot = _FORK_SLOT_RE.sub("_", raw_slot).strip("_") or f"custom_{idx + 1}"
+                if clean_slot in used_slots:
+                    clean_slot = f"{clean_slot}_{idx + 1}"
+                used_slots.add(clean_slot)
+
+                title = str(raw_fork.get("title") or f"Custom Fork {idx + 1}").strip()[:120]
+                if not title:
+                    title = f"Custom Fork {idx + 1}"
+                included = raw_fork.get("included", True) is not False
+
+                def _norm_option(raw_opt: Any, default_label: str, fallback_key: str) -> dict[str, Any]:
+                    opt = raw_opt if isinstance(raw_opt, dict) else {}
+                    label = str(opt.get("label") or default_label).strip()[:160] or default_label
+                    desc = str(opt.get("description") or "").strip()[:320]
+                    try:
+                        hours = max(0.0, round(float(opt.get("hours") or 0.0), 2))
+                    except (TypeError, ValueError):
+                        hours = 0.0
+                    cost = round(hours * resolved_rate, 2)
+                    builders = opt.get("builders") if isinstance(opt.get("builders"), list) else []
+                    return {
+                        "option": str(opt.get("option") or fallback_key),
+                        "label": label,
+                        "description": desc,
+                        "hours": hours,
+                        "cost": cost,
+                        "builders": builders,
+                    }
+
+                opt_a = _norm_option(raw_fork.get("option_a"), "Lean Option A", "option_a")
+                opt_b = _norm_option(raw_fork.get("option_b"), "Full Option B", "option_b")
+                hours_swing = round(abs(opt_b["hours"] - opt_a["hours"]), 2)
+                cost_swing = round(abs(opt_b["cost"] - opt_a["cost"]), 2)
+
+                normalized_forks.append(
+                    {
+                        "rank": len(normalized_forks) + 1,
+                        "slot": clean_slot,
+                        "slot_label": title,
+                        "title": title,
+                        "option_a": opt_a,
+                        "option_b": opt_b,
+                        "hours_swing": hours_swing,
+                        "cost_swing": cost_swing,
+                        "included": included,
+                    }
+                )
+
+            next_analysis = {
+                "domain": resolved_domain,
+                "hourly_rate": resolved_rate,
+                "forks": normalized_forks,
+                "unstated_consensus_missing": existing_analysis.get(
+                    "unstated_consensus_missing", []
+                ),
+                "remaining_unresolved_items": existing_analysis.get(
+                    "remaining_unresolved_items", []
+                ),
+                "filtered_noise_slots": existing_analysis.get("filtered_noise_slots", []),
+                "fallback_mode": existing_analysis.get("fallback_mode", "none"),
+            }
+            now = _utc_and_ist_timestamp()
+            conn.execute(
+                """
+                UPDATE workspace_briefs
+                SET fork_analysis_json = ?,
+                    hourly_rate = ?,
+                    domain = ?,
+                    updated_at = ?
+                WHERE brief_id = ?
+                """,
+                (
+                    json.dumps(next_analysis, ensure_ascii=False),
+                    resolved_rate,
+                    resolved_domain,
+                    now,
+                    existing["brief_id"],
+                ),
+            )
+
+        if slug:
+            self._share_store.update_share_forks(
+                slug,
+                forks=normalized_forks,
+                hourly_rate=resolved_rate,
+                domain=resolved_domain,
+            )
+
+        return self.get_brief(workspace_token, brief_key)
+
+    def reset_demo_state(
+        self,
+        workspace_token: str = DEMO_WORKSPACE_TOKEN,
+        *,
+        razorpay_configured: bool = False,
+    ) -> dict[str, Any]:
+        """Wipe all saved briefs, share links, and plan upgrades back to Starter (0/3)."""
+        now = _utc_and_ist_timestamp()
+        with self._connect() as conn:
+            conn.execute("DELETE FROM workspace_briefs")
+            conn.execute("DELETE FROM workspace_accounts WHERE workspace_token != ?", (workspace_token,))
+            conn.execute(
+                """
+                INSERT INTO workspace_accounts (
+                    workspace_token, email, plan_tier, company_name,
+                    razorpay_order_id, razorpay_payment_id, upgraded_at,
+                    created_at, updated_at
+                ) VALUES (?, ?, 'starter', NULL, NULL, NULL, NULL, ?, ?)
+                ON CONFLICT(workspace_token) DO UPDATE SET
+                    plan_tier = 'starter',
+                    company_name = NULL,
+                    razorpay_order_id = NULL,
+                    razorpay_payment_id = NULL,
+                    upgraded_at = NULL,
+                    updated_at = excluded.updated_at
+                """,
+                (workspace_token, DEMO_ACCOUNT["email"], now, now),
+            )
+        with self._share_store._connect() as s_conn:
+            s_conn.execute("DELETE FROM shared_briefs")
+
+        return self.get_billing_status(
+            workspace_token, razorpay_configured=razorpay_configured
+        )
+
 

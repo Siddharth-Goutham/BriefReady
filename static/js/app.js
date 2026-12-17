@@ -46,6 +46,19 @@
     forksMissingNote: document.getElementById("forks-missing-note"),
     refreshForksBtn: document.getElementById("refresh-forks-btn"),
     appendForksBtn: document.getElementById("append-forks-btn"),
+    addForkBtn: document.getElementById("add-fork-btn"),
+    templateSelectorRow: document.getElementById("template-selector-row"),
+    templateStudioBadge: document.getElementById("template-studio-badge"),
+    templateHintBar: document.getElementById("template-hint-bar"),
+    templateChips: Array.from(document.querySelectorAll(".template-chip")),
+    studioBrandWrap: document.getElementById("studio-brand-wrap"),
+    studioBrandBtn: document.getElementById("studio-brand-btn"),
+    studioBrandBtnLabel: document.getElementById("studio-brand-btn-label"),
+    studioBrandPopover: document.getElementById("studio-brand-popover"),
+    studioBrandCloseBtn: document.getElementById("studio-brand-close-btn"),
+    studioBrandCancelBtn: document.getElementById("studio-brand-cancel-btn"),
+    studioCompanyInput: document.getElementById("studio-company-input"),
+    saveCompanyBtn: document.getElementById("save-company-btn"),
     shareClientLinkBtn: document.getElementById("share-client-link-btn"),
     tabs: Array.from(document.querySelectorAll(".scope-tab")),
     tabPanels: Array.from(document.querySelectorAll(".tab-panel")),
@@ -81,6 +94,7 @@
     pricingAlertBanner: document.getElementById("pricing-alert-banner"),
     pricingTierCards: Array.from(document.querySelectorAll(".pricing-tier-card")),
     pricingTierBtns: Array.from(document.querySelectorAll(".pricing-tier-btn")),
+    resetStarterBtn: document.getElementById("reset-starter-btn"),
     simulatedCheckoutBox: document.getElementById("simulated-checkout-box"),
     simulatedOrderId: document.getElementById("simulated-order-id"),
     simulatedCheckoutSummary: document.getElementById("simulated-checkout-summary"),
@@ -95,6 +109,7 @@
   let shareSlug = null;
   let lockedShareData = null;
   const previewSides = {};
+  const editingForkSlots = new Set();
   let sharePollTimer = null;
   let checkedDeliverables = {};
   let sourceVisible = true;
@@ -106,10 +121,92 @@
   let drawerCloseTimer = null;
   let confirmDoneOpen = false;
   let pricingModalOpen = false;
+  let studioBrandOpen = false;
   let pendingOrder = null;
   let razorpayScriptPromise = null;
   let persistTimer = null;
+  let forksPersistTimer = null;
+  let domainTemplates = [];
+  let selectedTemplateId = null;
+  let selectedTemplateDomain = null;
   const copyTimers = new WeakMap();
+
+  function canEditForks() {
+    const tier = (billingStatus && billingStatus.plan_tier) || "starter";
+    return tier === "pro" || tier === "studio";
+  }
+
+  function isStudioPlan() {
+    return Boolean(billingStatus && billingStatus.plan_tier === "studio");
+  }
+
+  function renderTemplateSelectorUI() {
+    const studioUnlocked = isStudioPlan();
+    if (els.templateSelectorRow) {
+      els.templateSelectorRow.hidden = !studioUnlocked;
+    }
+    if (els.templateStudioBadge) {
+      els.templateStudioBadge.textContent = "Studio";
+      els.templateStudioBadge.classList.toggle("is-unlocked", studioUnlocked);
+    }
+    if (!studioUnlocked) {
+      selectedTemplateId = null;
+    }
+    els.templateChips.forEach((chip) => {
+      const tmplId = chip.dataset.templateId;
+      const isSelected = Boolean(studioUnlocked && tmplId === selectedTemplateId);
+      chip.classList.toggle("is-selected", isSelected);
+      chip.setAttribute("aria-pressed", String(isSelected));
+    });
+    if (!studioUnlocked && els.templateHintBar) {
+      els.templateHintBar.textContent = "";
+      els.templateHintBar.hidden = true;
+    }
+  }
+
+  function applyDomainTemplate(templateId) {
+    if (!isStudioPlan()) {
+      return;
+    }
+    const tmpl = domainTemplates.find((t) => t.id === templateId);
+    if (!tmpl) return;
+
+    selectedTemplateId = tmpl.id;
+    selectedTemplateDomain = tmpl.domain || "digital_web";
+    if (els.hourlyRateInput && tmpl.default_hourly_rate) {
+      els.hourlyRateInput.value = tmpl.default_hourly_rate;
+    }
+    if (els.clientMessage && tmpl.placeholder) {
+      els.clientMessage.placeholder = tmpl.placeholder;
+    }
+    if (els.templateHintBar) {
+      els.templateHintBar.innerHTML = "";
+      const nameEl = document.createElement("strong");
+      nameEl.className = "template-hint-title";
+      nameEl.textContent = tmpl.label;
+
+      const formattedRate = `₹${Number(tmpl.default_hourly_rate || 1000).toLocaleString("en-IN")}/hr`;
+      const summaryText = (tmpl.helper_text || "").trim();
+      const suffix = summaryText
+        ? ` · Default rate ${formattedRate} — ${summaryText}`
+        : ` · Default rate ${formattedRate}`;
+
+      els.templateHintBar.append(nameEl, document.createTextNode(suffix));
+      els.templateHintBar.hidden = false;
+    }
+    if (forkAnalysis) {
+      forkAnalysis.domain = selectedTemplateDomain;
+      recalculateForkTotals();
+      if (canEditForks() && activeBriefKey && !isBriefImmutable()) {
+        scheduleForksServerSync();
+      } else {
+        scheduleServerSync();
+      }
+    }
+    renderTemplateSelectorUI();
+    saveDraft();
+    setStatus(`Applied ${tmpl.label} template.`, "accent");
+  }
 
   function isClientLocked() {
     return Boolean(lockedShareData && lockedShareData.locked_at);
@@ -767,6 +864,14 @@
         const costBEl = card.querySelector("[data-role='cost-b']");
         if (costAEl) costAEl.textContent = formatCurrency(fork.option_a.cost);
         if (costBEl) costBEl.textContent = formatCurrency(fork.option_b.cost);
+        const metricsAEl = card.querySelector("[data-role='metrics-a']");
+        const metricsBEl = card.querySelector("[data-role='metrics-b']");
+        if (metricsAEl) {
+          metricsAEl.textContent = `${formatHours(hoursA)} · ${formatCurrency(fork.option_a.cost)}`;
+        }
+        if (metricsBEl) {
+          metricsBEl.textContent = `${formatHours(hoursB)} · ${formatCurrency(fork.option_b.cost)}`;
+        }
         if (typeof card._refreshPreview === "function") {
           card._refreshPreview();
         }
@@ -774,8 +879,122 @@
     });
   }
 
+  async function persistForksToServer() {
+    if (isBriefImmutable() || !forkAnalysis || !canEditForks()) return null;
+    if (!activeBriefKey) {
+      return persistCurrentBriefToServer();
+    }
+    try {
+      const response = await fetch(`/api/briefs/${encodeURIComponent(activeBriefKey)}/forks`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          forks: forkAnalysis.forks || [],
+          hourly_rate: getHourlyRate(),
+          domain: forkAnalysis.domain || selectedTemplateDomain || "digital_web",
+        }),
+      });
+      const data = await response.json();
+      if (response.status === 403) {
+        if (data.billing) {
+          billingStatus = data.billing;
+          renderBillingUI();
+        }
+        openPricingModal(
+          data.error || "Upgrade to Pro (₹199/mo) to edit or add custom forks inline."
+        );
+        return null;
+      }
+      if (!response.ok) return null;
+      if (data.brief && Array.isArray(data.briefs)) {
+        workspaceBriefs = data.briefs;
+        renderManageClients();
+      }
+      if (data.billing) {
+        billingStatus = data.billing;
+        renderBillingUI();
+      }
+      return data.brief || null;
+    } catch {
+      return null;
+    }
+  }
+
+  function scheduleForksServerSync() {
+    if (isBriefImmutable() || !canEditForks()) return;
+    if (forksPersistTimer) clearTimeout(forksPersistTimer);
+    forksPersistTimer = setTimeout(() => {
+      forksPersistTimer = null;
+      persistForksToServer();
+    }, 450);
+  }
+
+  function handleAddFork() {
+    if (isBriefImmutable()) return;
+    if (!canEditForks()) {
+      const msg = "Upgrade to Pro (₹199/mo) to add or edit custom forks inline.";
+      setStatus(msg, "alert");
+      openPricingModal(msg);
+      return;
+    }
+    if (!forkAnalysis) {
+      forkAnalysis = {
+        domain: selectedTemplateDomain || "digital_web",
+        hourly_rate: getHourlyRate(),
+        forks: [],
+        unstated_consensus_missing: [],
+        remaining_unresolved_items: [],
+        filtered_noise_slots: [],
+        fallback_mode: "none",
+      };
+    }
+    if (!Array.isArray(forkAnalysis.forks)) {
+      forkAnalysis.forks = [];
+    }
+    const idx = forkAnalysis.forks.length + 1;
+    const rate = getHourlyRate();
+    const slot = `custom_fork_${Date.now().toString(36)}_${idx}`;
+    forkAnalysis.forks.push({
+      rank: idx,
+      slot,
+      slot_label: `Custom Scope Option ${idx}`,
+      title: `Custom Scope Option ${idx}`,
+      included: true,
+      option_a: {
+        option: "option_a",
+        label: "Lean Option A",
+        description: "",
+        hours: 2,
+        cost: Math.round(2 * rate * 100) / 100,
+        builders: [],
+      },
+      option_b: {
+        option: "option_b",
+        label: "Expanded Option B",
+        description: "",
+        hours: 5,
+        cost: Math.round(5 * rate * 100) / 100,
+        builders: [],
+      },
+      hours_swing: 3,
+      cost_swing: Math.round(3 * rate * 100) / 100,
+    });
+    editingForkSlots.add(slot);
+    renderForks(forkAnalysis);
+    saveDraft();
+    persistForksToServer();
+    setStatus("Added custom fork card.", "accent");
+    const lastCard = els.forksList.lastElementChild;
+    const titleField = lastCard && lastCard.querySelector(".fork-title-input");
+    if (titleField) {
+      titleField.focus();
+      titleField.select();
+    }
+  }
+
   function renderForks(analysis) {
     const isLocked = isBriefImmutable();
+    const proUnlocked = canEditForks();
     els.hourlyRateInput.readOnly = isLocked;
     if (isLocked) {
       els.hourlyRateInput.setAttribute("aria-readonly", "true");
@@ -783,6 +1002,9 @@
       els.hourlyRateInput.removeAttribute("aria-readonly");
     }
     els.refreshForksBtn.disabled = isLocked;
+    if (els.addForkBtn) {
+      els.addForkBtn.disabled = isLocked;
+    }
 
     els.forksErrorBox.hidden = true;
     if (!analysis) {
@@ -815,10 +1037,10 @@
     if (forks.length === 0) {
       const noneMsg = document.createElement("p");
       noneMsg.className = "empty-tab-note";
-      noneMsg.textContent = "All builders aligned across the 10 slots—no major scope forks detected.";
+      noneMsg.textContent = "All builders aligned across the 10 slots—no major scope forks detected. Use + Add Fork to create one manually.";
       els.forksList.appendChild(noneMsg);
     } else {
-      forks.forEach((fork) => {
+      forks.forEach((fork, forkIndex) => {
         const lockedPick =
           lockedShareData && lockedShareData.locked_choices
             ? lockedShareData.locked_choices[fork.slot]
@@ -829,16 +1051,53 @@
           previewSides[fork.slot] = lockedPick === "option_b" ? "b" : "a";
         }
 
+        const isEditing = !isLocked && proUnlocked && editingForkSlots.has(fork.slot);
+
         const card = document.createElement("div");
-        card.className = "fork-card" + (fork.included === false ? " is-excluded" : "");
+        card.className =
+          "fork-card" +
+          (fork.included === false ? " is-excluded" : "") +
+          (isEditing ? " is-editing" : "");
 
         const head = document.createElement("div");
         head.className = "fork-card-head";
 
         const titleGroup = document.createElement("div");
         titleGroup.className = "fork-title-group";
-        titleGroup.textContent = fork.slot_label;
+        const currentTitle = fork.title || fork.slot_label || `Scope Fork ${forkIndex + 1}`;
+        if (isEditing) {
+          const titleInput = document.createElement("input");
+          titleInput.type = "text";
+          titleInput.className = "input fork-title-input";
+          titleInput.value = currentTitle;
+          titleInput.setAttribute("aria-label", `Fork title: ${currentTitle}`);
+          titleInput.addEventListener("click", (e) => e.stopPropagation());
+          titleInput.addEventListener("input", () => {
+            fork.title = titleInput.value;
+            fork.slot_label = titleInput.value;
+            refreshPreview();
+            saveDraft();
+            scheduleForksServerSync();
+          });
+          titleInput.addEventListener("change", () => {
+            fork.title = titleInput.value.trim() || `Scope Fork ${forkIndex + 1}`;
+            fork.slot_label = fork.title;
+            titleInput.value = fork.title;
+            refreshPreview();
+            saveDraft();
+            persistForksToServer();
+          });
+          titleGroup.appendChild(titleInput);
+        } else {
+          const titleText = document.createElement("span");
+          titleText.className = "fork-title-text";
+          titleText.textContent = currentTitle;
+          titleGroup.appendChild(titleText);
+        }
         head.appendChild(titleGroup);
+
+        const previewContainer = document.createElement("div");
+        previewContainer.className = "fork-preview-slot";
 
         if (!isLocked) {
           const controls = document.createElement("div");
@@ -853,25 +1112,85 @@
             fork.included = includeBox.checked;
             recalculateForkTotals();
             saveDraft();
-            scheduleServerSync();
+            scheduleForksServerSync();
           });
           includeLabel.append(includeBox, document.createTextNode("Include"));
           controls.appendChild(includeLabel);
+
+          if (isEditing) {
+            const deleteBtn = document.createElement("button");
+            deleteBtn.type = "button";
+            deleteBtn.className = "btn btn-subtle btn-compact btn-delete-fork";
+            deleteBtn.textContent = "Delete";
+            deleteBtn.addEventListener("click", (e) => {
+              e.stopPropagation();
+              editingForkSlots.delete(fork.slot);
+              forkAnalysis.forks.splice(forkIndex, 1);
+              forkAnalysis.forks.forEach((item, idx) => {
+                item.rank = idx + 1;
+              });
+              renderForks(forkAnalysis);
+              saveDraft();
+              persistForksToServer();
+            });
+            controls.appendChild(deleteBtn);
+
+            const doneBtn = document.createElement("button");
+            doneBtn.type = "button";
+            doneBtn.className = "btn btn-primary btn-compact btn-done-fork";
+            doneBtn.textContent = "Done";
+            doneBtn.addEventListener("click", (e) => {
+              e.stopPropagation();
+              fork.title = (fork.title || fork.slot_label || "").trim() || `Scope Fork ${forkIndex + 1}`;
+              fork.slot_label = fork.title;
+              fork.option_a.label = (fork.option_a.label || "").trim() || "Lean Option A";
+              fork.option_b.label = (fork.option_b.label || "").trim() || "Expanded Option B";
+              fork.option_a.description = (fork.option_a.description || "").trim();
+              fork.option_b.description = (fork.option_b.description || "").trim();
+              editingForkSlots.delete(fork.slot);
+              renderForks(forkAnalysis);
+              saveDraft();
+              persistForksToServer();
+            });
+            controls.appendChild(doneBtn);
+          } else {
+            const editBtn = document.createElement("button");
+            editBtn.type = "button";
+            editBtn.className = "btn btn-subtle btn-compact btn-edit-fork";
+            editBtn.textContent = "Edit";
+            editBtn.addEventListener("click", (e) => {
+              e.stopPropagation();
+              if (!proUnlocked) {
+                const msg = "Upgrade to Pro (₹199/mo) to edit or customize scope forks inline.";
+                setStatus(msg, "alert");
+                openPricingModal(msg);
+                return;
+              }
+              editingForkSlots.add(fork.slot);
+              renderForks(forkAnalysis);
+              const targetCard = els.forksList.children[forkIndex];
+              const targetInput = targetCard && targetCard.querySelector(".fork-title-input");
+              if (targetInput) {
+                targetInput.focus();
+              }
+            });
+            controls.appendChild(editBtn);
+          }
 
           head.appendChild(controls);
         }
 
         card.appendChild(head);
 
-        const previewContainer = document.createElement("div");
-        previewContainer.className = "fork-preview-slot";
-
         const grid = document.createElement("div");
         grid.className = "fork-options-grid";
 
         const refreshPreview = () => {
           if (window.BriefReadyPreviews) {
-            window.BriefReadyPreviews.renderPreview(
+            const renderFn =
+              window.BriefReadyPreviews.renderCompactPreview ||
+              window.BriefReadyPreviews.renderPreview;
+            renderFn(
               previewContainer,
               fork,
               previewSides[fork.slot],
@@ -897,62 +1216,121 @@
             (isClientChosen ? " is-client-chosen" : "") +
             (isClientNotChosen ? " is-client-not-chosen" : "");
           box.dataset.side = sideKey;
-          box.style.cursor = "pointer";
+          box.style.cursor = isEditing ? "default" : "pointer";
 
-          const top = document.createElement("div");
-          top.className = "fork-option-top";
-          const labelSpan = document.createElement("span");
-          labelSpan.textContent = optObj.label;
-          const costSpan = document.createElement("span");
-          costSpan.className = "fork-option-cost";
-          costSpan.dataset.role = sideKey === "a" ? "cost-a" : "cost-b";
-          top.append(labelSpan, costSpan);
+          if (isEditing) {
+            const top = document.createElement("div");
+            top.className = "fork-option-top";
+            const labelInput = document.createElement("input");
+            labelInput.type = "text";
+            labelInput.className = "input fork-option-label-input";
+            labelInput.value = optObj.label || "";
+            labelInput.placeholder = sideKey === "a" ? "Option A label" : "Option B label";
+            labelInput.addEventListener("click", (e) => e.stopPropagation());
+            labelInput.addEventListener("input", () => {
+              optObj.label = labelInput.value;
+              refreshPreview();
+              saveDraft();
+              scheduleForksServerSync();
+            });
+            labelInput.addEventListener("change", () => {
+              optObj.label = labelInput.value.trim() || (sideKey === "a" ? "Lean Option A" : "Expanded Option B");
+              labelInput.value = optObj.label;
+              refreshPreview();
+              saveDraft();
+              persistForksToServer();
+            });
+            const costSpan = document.createElement("span");
+            costSpan.className = "fork-option-cost";
+            costSpan.dataset.role = sideKey === "a" ? "cost-a" : "cost-b";
+            top.append(labelInput, costSpan);
 
-          const effortRow = document.createElement("div");
-          effortRow.className = "fork-option-effort";
+            const descInput = document.createElement("input");
+            descInput.type = "text";
+            descInput.className = "input fork-option-desc-input";
+            descInput.value = optObj.description || "";
+            descInput.placeholder = "Description / preview note (shown on share & exports)...";
+            descInput.addEventListener("click", (e) => e.stopPropagation());
+            descInput.addEventListener("input", () => {
+              optObj.description = descInput.value;
+              refreshPreview();
+              saveDraft();
+              scheduleForksServerSync();
+            });
+            descInput.addEventListener("change", () => {
+              optObj.description = descInput.value.trim();
+              descInput.value = optObj.description;
+              refreshPreview();
+              saveDraft();
+              persistForksToServer();
+            });
 
-          const hoursLabel = document.createElement("label");
-          hoursLabel.className = "fork-hours-label";
-          hoursLabel.appendChild(document.createTextNode("Hrs"));
-          const hoursInput = document.createElement("input");
-          hoursInput.type = "number";
-          hoursInput.min = "0";
-          hoursInput.step = "0.5";
-          hoursInput.className = "input input-hours";
-          hoursInput.value = optObj.hours;
-          hoursInput.readOnly = isLocked;
-          if (isLocked) {
-            hoursInput.setAttribute("aria-readonly", "true");
+            const effortRow = document.createElement("div");
+            effortRow.className = "fork-option-effort";
+            const hoursLabel = document.createElement("label");
+            hoursLabel.className = "fork-hours-label";
+            hoursLabel.appendChild(document.createTextNode("Hrs"));
+            const hoursInput = document.createElement("input");
+            hoursInput.type = "number";
+            hoursInput.min = "0";
+            hoursInput.step = "0.5";
+            hoursInput.className = "input input-hours";
+            hoursInput.value = optObj.hours;
+            hoursInput.addEventListener("click", (e) => e.stopPropagation());
+            hoursInput.addEventListener("input", () => {
+              optObj.hours = Math.max(0, Number(hoursInput.value) || 0);
+              recalculateForkTotals();
+              saveDraft();
+              scheduleForksServerSync();
+            });
+            hoursInput.addEventListener("change", () => {
+              persistForksToServer();
+            });
+            hoursLabel.appendChild(hoursInput);
+            effortRow.appendChild(hoursLabel);
+            box.append(top, descInput, effortRow);
+          } else {
+            const top = document.createElement("div");
+            top.className = "fork-option-top";
+
+            const labelText = document.createElement("span");
+            labelText.className = "fork-option-label-text";
+            labelText.textContent = optObj.label || (sideKey === "a" ? "Option A" : "Option B");
+
+            const metricsSpan = document.createElement("span");
+            metricsSpan.className = "fork-option-cost";
+            metricsSpan.dataset.role = sideKey === "a" ? "metrics-a" : "metrics-b";
+            const hrs = Math.max(0, Number(optObj.hours) || 0);
+            const rate = getHourlyRate();
+            const cost = Math.round(hrs * rate * 100) / 100;
+            metricsSpan.textContent = `${formatHours(hrs)} · ${formatCurrency(cost)}`;
+
+            top.append(labelText, metricsSpan);
+            box.appendChild(top);
+
+            if ((optObj.description || "").trim()) {
+              const descP = document.createElement("p");
+              descP.className = "fork-option-desc-text";
+              descP.textContent = optObj.description.trim();
+              box.appendChild(descP);
+            }
+
+            if (isClientChosen || isClientNotChosen) {
+              const statusRow = document.createElement("div");
+              statusRow.className = "fork-option-effort";
+              const tag = document.createElement("span");
+              tag.className = isClientChosen ? "fork-chosen-tag" : "fork-not-chosen-tag";
+              tag.textContent = isClientChosen ? "Chosen" : "Not chosen";
+              statusRow.appendChild(tag);
+              box.appendChild(statusRow);
+            }
+
+            box.addEventListener("click", () => {
+              previewSides[fork.slot] = sideKey;
+              updatePreviewSelection();
+            });
           }
-          hoursInput.addEventListener("click", (e) => e.stopPropagation());
-          hoursInput.addEventListener("input", () => {
-            if (isLocked) return;
-            optObj.hours = Math.max(0, Number(hoursInput.value) || 0);
-            recalculateForkTotals();
-            refreshPreview();
-            saveDraft();
-            scheduleServerSync();
-          });
-          hoursLabel.appendChild(hoursInput);
-          effortRow.appendChild(hoursLabel);
 
-          if (isClientChosen) {
-            const chosenTag = document.createElement("span");
-            chosenTag.className = "fork-chosen-tag";
-            chosenTag.textContent = "Chosen";
-            effortRow.appendChild(chosenTag);
-          } else if (isClientNotChosen) {
-            const notChosenTag = document.createElement("span");
-            notChosenTag.className = "fork-not-chosen-tag";
-            notChosenTag.textContent = "Not chosen";
-            effortRow.appendChild(notChosenTag);
-          }
-
-          box.append(top, effortRow);
-          box.addEventListener("click", () => {
-            previewSides[fork.slot] = sideKey;
-            updatePreviewSelection();
-          });
           return box;
         };
 
@@ -1493,6 +1871,7 @@
     Object.keys(previewSides).forEach((key) => {
       delete previewSides[key];
     });
+    editingForkSlots.clear();
     renderExtraction(null);
     renderForks(null);
     applyWorkspaceLockReadOnlyState();
@@ -1509,11 +1888,19 @@
   });
 
   els.hourlyRateInput.addEventListener("input", () => {
-    if (isClientLocked()) return;
+    if (isBriefImmutable()) return;
     recalculateForkTotals();
     saveDraft();
-    scheduleServerSync();
+    if (canEditForks() && activeBriefKey) {
+      scheduleForksServerSync();
+    } else {
+      scheduleServerSync();
+    }
   });
+
+  if (els.addForkBtn) {
+    els.addForkBtn.addEventListener("click", handleAddFork);
+  }
 
   els.refreshForksBtn.addEventListener("click", () => {
     if (lastExtraction) {
@@ -1538,8 +1925,9 @@
     } else {
       const forkLines = [marker];
       included.forEach((f) => {
+        const forkTitle = f.title || f.slot_label || f.slot || "Scope Option";
         forkLines.push(
-          `• #${f.rank} ${f.slot_label}: Option A (${f.option_a.label}, ${formatHours(f.option_a.hours)} / ${formatCurrency(f.option_a.cost)}) vs. Option B (${f.option_b.label}, ${formatHours(f.option_b.hours)} / ${formatCurrency(f.option_b.cost)}) — Swing +${formatHours(f.hours_swing)} (+${formatCurrency(f.cost_swing)})`
+          `• #${f.rank} ${forkTitle}: Option A (${f.option_a.label}, ${formatHours(f.option_a.hours)} / ${formatCurrency(f.option_a.cost)}) vs. Option B (${f.option_b.label}, ${formatHours(f.option_b.hours)} / ${formatCurrency(f.option_b.cost)}) — Swing +${formatHours(f.hours_swing)} (+${formatCurrency(f.cost_swing)})`
         );
       });
       els.briefContent.value = base ? `${base}\n\n${forkLines.join("\n")}` : forkLines.join("\n");
@@ -1657,6 +2045,7 @@
     Object.keys(previewSides).forEach((key) => {
       delete previewSides[key];
     });
+    editingForkSlots.clear();
 
     activeBriefKey = brief.brief_key;
     activeBriefStatus = brief.status || "draft";
@@ -1979,16 +2368,97 @@
         btn.disabled = true;
         btn.textContent = "Current Plan";
       } else if (btnTier === "starter") {
-        btn.disabled = true;
-        btn.textContent = tier === "starter" ? "Current Plan" : "Free Tier";
+        btn.disabled = false;
+        btn.textContent = "Switch to Starter (₹0)";
       } else if (btnTier === "pro") {
-        btn.disabled = tier === "studio";
-        btn.textContent = tier === "studio" ? "Included in Studio" : "Upgrade to Pro (₹199/mo)";
+        btn.disabled = false;
+        btn.textContent = tier === "studio" ? "Switch to Pro (₹199/mo)" : "Upgrade to Pro (₹199/mo)";
       } else if (btnTier === "studio") {
         btn.disabled = false;
         btn.textContent = "Upgrade to Studio (₹499/mo)";
       }
     });
+
+    if (els.resetStarterBtn) {
+      els.resetStarterBtn.hidden = tier === "starter";
+      els.resetStarterBtn.disabled = false;
+      els.resetStarterBtn.textContent = "Reset to Starter (₹0)";
+    }
+
+    if (els.studioBrandWrap) {
+      els.studioBrandWrap.hidden = tier !== "studio";
+    }
+    if (tier !== "studio" && studioBrandOpen) {
+      closeStudioBrandPopover();
+    }
+    if (els.studioBrandBtnLabel) {
+      const savedName = ((billing && billing.company_name) || "").trim();
+      els.studioBrandBtnLabel.textContent = savedName
+        ? `Studio Brand: ${savedName}`
+        : "Studio Brand";
+    }
+    if (
+      els.studioCompanyInput &&
+      document.activeElement !== els.studioCompanyInput
+    ) {
+      els.studioCompanyInput.value = (billing && billing.company_name) || "";
+    }
+    renderTemplateSelectorUI();
+    if (forkAnalysis && editingForkSlots.size === 0) {
+      renderForks(forkAnalysis);
+    }
+  }
+
+  function openStudioBrandPopover() {
+    if (!els.studioBrandPopover || !isStudioPlan()) return;
+    studioBrandOpen = true;
+    els.studioBrandPopover.hidden = false;
+    if (els.studioBrandBtn) {
+      els.studioBrandBtn.setAttribute("aria-expanded", "true");
+    }
+    if (els.studioCompanyInput) {
+      els.studioCompanyInput.value = (billingStatus && billingStatus.company_name) || "";
+      els.studioCompanyInput.focus();
+      els.studioCompanyInput.select();
+    }
+  }
+
+  function closeStudioBrandPopover() {
+    if (!els.studioBrandPopover) return;
+    studioBrandOpen = false;
+    els.studioBrandPopover.hidden = true;
+    if (els.studioBrandBtn) {
+      els.studioBrandBtn.setAttribute("aria-expanded", "false");
+    }
+  }
+
+  async function handleSaveCompanyName() {
+    if (!els.studioCompanyInput || !els.saveCompanyBtn) return;
+    const companyName = els.studioCompanyInput.value.trim();
+    els.saveCompanyBtn.disabled = true;
+    els.saveCompanyBtn.textContent = "Saving...";
+    try {
+      const response = await fetch("/api/billing/company", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ company_name: companyName }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data.error || `Unable to save studio brand (${response.status})`);
+      }
+      if (data.billing) {
+        billingStatus = data.billing;
+        renderBillingUI();
+      }
+      closeStudioBrandPopover();
+      setStatus("Studio brand saved", "accent");
+    } catch (err) {
+      setStatus(err.message, "alert");
+    } finally {
+      els.saveCompanyBtn.disabled = false;
+      els.saveCompanyBtn.textContent = "Save";
+    }
   }
 
   function openPricingModal(alertMessage = "") {
@@ -2038,6 +2508,48 @@
       document.head.appendChild(script);
     });
     return razorpayScriptPromise;
+  }
+
+  async function switchOrResetPlan(targetTier = "starter") {
+    if (els.pricingAlertBanner) {
+      els.pricingAlertBanner.hidden = true;
+    }
+    if (els.simulatedCheckoutBox) {
+      els.simulatedCheckoutBox.hidden = true;
+    }
+    pendingOrder = null;
+    els.pricingTierBtns.forEach((b) => {
+      b.disabled = true;
+    });
+    if (els.resetStarterBtn) {
+      els.resetStarterBtn.disabled = true;
+      els.resetStarterBtn.textContent = "Switching...";
+    }
+    try {
+      const response = await fetch("/api/billing/reset-plan", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ plan_tier: targetTier }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data.error || `Plan switch failed (${response.status})`);
+      }
+      editingForkSlots.clear();
+      if (data.billing) {
+        billingStatus = data.billing;
+        renderBillingUI();
+      }
+      updateExportButtonsState();
+      const label = billingStatus ? billingStatus.plan_name : targetTier;
+      setStatus(`Switched to ${label} plan (Judge Evaluation Mode).`, "accent");
+    } catch (err) {
+      renderBillingUI();
+      if (els.pricingAlertBanner) {
+        els.pricingAlertBanner.textContent = err.message;
+        els.pricingAlertBanner.hidden = false;
+      }
+    }
   }
 
   async function verifyPlanUpgrade(verifyPayload) {
@@ -2117,7 +2629,7 @@
         els.simulatedOrderId.textContent = orderData.order_id;
       }
       if (els.simulatedCheckoutSummary) {
-        els.simulatedCheckoutSummary.textContent = `Simulated test checkout for ${orderData.plan_name} Plan (₹${orderData.price_inr}/mo). Confirm below to activate unlimited briefs in SQLite.`;
+        els.simulatedCheckoutSummary.textContent = `Judge Evaluation Mode: Simulated test checkout for ${orderData.plan_name} Plan (₹${orderData.price_inr}/mo). No real payment is charged. Confirm below to activate in SQLite.`;
       }
       if (els.simulatedCheckoutBox) {
         els.simulatedCheckoutBox.hidden = false;
@@ -2145,6 +2657,9 @@
         if (bootstrap && bootstrap.billing) {
           billingStatus = bootstrap.billing;
         }
+        if (bootstrap && Array.isArray(bootstrap.templates)) {
+          domainTemplates = bootstrap.templates;
+        }
       } catch {
         workspaceBriefs = [];
       }
@@ -2160,11 +2675,60 @@
         if (forkAnalysis) renderForks(forkAnalysis);
         applyWorkspaceLockReadOnlyState();
         updateShareButtonState();
+      } else {
+        resetWorkspaceForNewBrief(
+          "Workspace ready — paste a client message to start."
+        );
       }
     }
     renderManageClients();
     renderBillingUI();
     updateActiveBriefStatusUI();
+  }
+
+  els.templateChips.forEach((chip) => {
+    chip.addEventListener("click", () => {
+      applyDomainTemplate(chip.dataset.templateId);
+    });
+  });
+
+  if (els.studioBrandBtn) {
+    els.studioBrandBtn.addEventListener("click", (event) => {
+      event.stopPropagation();
+      if (studioBrandOpen) closeStudioBrandPopover();
+      else openStudioBrandPopover();
+    });
+  }
+  if (els.studioBrandCloseBtn) {
+    els.studioBrandCloseBtn.addEventListener("click", closeStudioBrandPopover);
+  }
+  if (els.studioBrandCancelBtn) {
+    els.studioBrandCancelBtn.addEventListener("click", closeStudioBrandPopover);
+  }
+  if (els.studioBrandPopover) {
+    els.studioBrandPopover.addEventListener("click", (event) => {
+      event.stopPropagation();
+    });
+  }
+  document.addEventListener("click", (event) => {
+    if (
+      studioBrandOpen &&
+      els.studioBrandWrap &&
+      !els.studioBrandWrap.contains(event.target)
+    ) {
+      closeStudioBrandPopover();
+    }
+  });
+  if (els.saveCompanyBtn) {
+    els.saveCompanyBtn.addEventListener("click", handleSaveCompanyName);
+  }
+  if (els.studioCompanyInput) {
+    els.studioCompanyInput.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        handleSaveCompanyName();
+      }
+    });
   }
 
   if (els.pricingBtn) {
@@ -2188,14 +2752,20 @@
       }
     });
   }
-  els.pricingTierBtns.forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const tier = btn.dataset.upgradeTier;
-      if (tier === "pro" || tier === "studio") {
-        startPlanUpgrade(tier);
-      }
+    els.pricingTierBtns.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const tier = btn.dataset.upgradeTier;
+        const currentTier = (billingStatus && billingStatus.plan_tier) || "starter";
+        if (tier === "starter" || (tier === "pro" && currentTier === "studio")) {
+          switchOrResetPlan(tier);
+        } else if (tier === "pro" || tier === "studio") {
+          startPlanUpgrade(tier);
+        }
+      });
     });
-  });
+    if (els.resetStarterBtn) {
+      els.resetStarterBtn.addEventListener("click", () => switchOrResetPlan("starter"));
+    }
   if (els.simulatedCheckoutCancelBtn) {
     els.simulatedCheckoutCancelBtn.addEventListener("click", () => {
       pendingOrder = null;
@@ -2275,7 +2845,9 @@
   }
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
-      if (pricingModalOpen) {
+      if (studioBrandOpen) {
+        closeStudioBrandPopover();
+      } else if (pricingModalOpen) {
         closePricingModal();
       } else if (confirmDoneOpen) {
         closeConfirmDoneModal();

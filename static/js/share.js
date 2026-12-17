@@ -84,7 +84,7 @@
       rank.className = "fork-rank-badge";
       rank.textContent = `#${fork.rank}`;
       const label = document.createElement("span");
-      label.textContent = fork.slot_label;
+      label.textContent = fork.title || fork.slot_label || "Scope Option";
       titleGroup.append(rank, label);
 
       const swing = document.createElement("span");
@@ -127,6 +127,12 @@
         desc.textContent = optObj.label;
 
         btn.append(top, desc);
+        if (optObj.description && String(optObj.description).trim()) {
+          const customDesc = document.createElement("div");
+          customDesc.className = "share-tap-desc";
+          customDesc.textContent = String(optObj.description).trim();
+          btn.appendChild(customDesc);
+        }
         btn.addEventListener("click", () => {
           if (isLocked) return;
           selectedChoices[fork.slot] = sideKey;
