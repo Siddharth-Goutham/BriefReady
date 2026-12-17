@@ -149,7 +149,9 @@ class TestFlaskApp(unittest.TestCase):
         self.assertIn('class="brand-lockup"', html)
         self.assertIn('id="sign-out-btn"', html)
         self.assertIn('id="share-client-link-btn" class="btn btn-secondary btn-compact" disabled', html)
-        self.assertIn('id="copy-brief-btn" class="btn btn-subtle btn-compact" disabled', html)
+        self.assertNotIn("copy-brief-btn", html)
+        self.assertIn('id="export-pdf-btn"', html)
+        self.assertIn('id="whatsapp-summary-btn"', html)
         self.assertIn(
             '<div id="source-highlighted-text" class="source-highlighted-text is-empty">Generate a brief',
             html,

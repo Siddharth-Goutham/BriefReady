@@ -1172,9 +1172,10 @@ textarea:focus-visible {
 
 .header-actions-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: 6px;
-  flex-shrink: 0;
 }
 
 .client-lock-banner {
@@ -2044,6 +2045,14 @@ textarea:focus-visible {
   border-color: var(--warm-coral);
   background: var(--coral-tint);
   font-weight: 500;
+}
+
+.status-action-link {
+  display: inline-block;
+  margin-left: 8px;
+  font-weight: 600;
+  color: var(--teal-navy);
+  text-decoration: underline;
 }
 
 @media (max-width: 900px) {

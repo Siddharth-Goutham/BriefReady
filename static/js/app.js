@@ -54,7 +54,8 @@
     clearBtn: document.getElementById("clear-btn"),
     loadSampleBtn: document.getElementById("load-sample-btn"),
     loadBakerySampleBtn: document.getElementById("load-bakery-sample-btn"),
-    copyBriefBtn: document.getElementById("copy-brief-btn"),
+    exportPdfBtn: document.getElementById("export-pdf-btn"),
+    whatsappSummaryBtn: document.getElementById("whatsapp-summary-btn"),
     statusBanner: document.getElementById("status-banner"),
     signOutBtn: document.getElementById("sign-out-btn"),
     workspaceDrawerBtn: document.getElementById("workspace-drawer-btn"),
@@ -171,26 +172,27 @@
     }
   }
 
+  function updateExportButtonsState() {
+    const hasExportableBrief = Boolean(
+      activeBriefKey ||
+        lastExtraction ||
+        (els.briefContent && els.briefContent.value.trim())
+    );
+    if (els.exportPdfBtn) {
+      els.exportPdfBtn.disabled = !hasExportableBrief;
+    }
+    if (els.whatsappSummaryBtn) {
+      els.whatsappSummaryBtn.disabled = !hasExportableBrief;
+    }
+  }
+
   function updateShareButtonState() {
     const hasShareableBrief = Boolean(
       lastExtraction || (els.briefContent && els.briefContent.value.trim())
     );
-    const hasCopyableBrief = Boolean(els.briefContent && els.briefContent.value.trim());
 
-    if (els.copyBriefBtn) {
-      if (!hasCopyableBrief) {
-        const copyTimer = copyTimers.get(els.copyBriefBtn);
-        if (copyTimer) {
-          clearTimeout(copyTimer);
-          copyTimers.delete(els.copyBriefBtn);
-        }
-        els.copyBriefBtn.disabled = true;
-        els.copyBriefBtn.classList.remove("is-copied");
-        els.copyBriefBtn.textContent = "Copy Brief";
-      } else {
-        els.copyBriefBtn.disabled = false;
-      }
-    }
+    updateActiveBriefStatusUI();
+    updateExportButtonsState();
 
     if (!els.shareClientLinkBtn) return;
     if (isClientLocked()) {
@@ -309,8 +311,17 @@
     );
   }
 
-  function setStatus(message, tone = "default") {
+  function setStatus(message, tone = "default", actionLink = null) {
     els.statusBanner.textContent = message;
+    if (actionLink && actionLink.href && actionLink.label) {
+      const link = document.createElement("a");
+      link.className = "status-action-link";
+      link.href = actionLink.href;
+      link.target = "_blank";
+      link.rel = "noopener";
+      link.textContent = actionLink.label;
+      els.statusBanner.appendChild(link);
+    }
     els.statusBanner.classList.remove("is-accent", "is-alert");
     if (tone === "accent") els.statusBanner.classList.add("is-accent");
     if (tone === "alert") els.statusBanner.classList.add("is-alert");
@@ -1300,15 +1311,133 @@
     }
   }
 
-  async function handleCopyBrief() {
-    const title = els.briefTitle.value.trim();
-    const content = els.briefContent.value.trim();
-    if (!content) {
-      setStatus("Nothing to copy yet.", "alert");
+  function hasPaidExportPlan() {
+    const tier = (billingStatus && billingStatus.plan_tier) || "starter";
+    return tier === "pro" || tier === "studio";
+  }
+
+  function parseFilenameFromHeader(disposition) {
+    if (!disposition) return "briefready-scope-agreement.pdf";
+    const match = disposition.match(/filename="?([^"]+)"?/i);
+    return match && match[1] ? match[1] : "briefready-scope-agreement.pdf";
+  }
+
+  async function ensureBriefSavedForExport() {
+    if (activeBriefKey) return activeBriefKey;
+    const saved = await persistCurrentBriefToServer();
+    if (saved && saved.brief_key) {
+      return saved.brief_key;
+    }
+    return activeBriefKey;
+  }
+
+  async function handleExportPdf() {
+    if (!hasPaidExportPlan()) {
+      openPricingModal(
+        "Export PDF unlocks on Pro (₹199/mo). Upgrade below to download Branded PDF Scope Agreements."
+      );
       return;
     }
-    const fullText = title ? `${title}\n\n${content}` : content;
-    await copyWithFeedback(els.copyBriefBtn, "Copy Brief", fullText);
+    if (!els.exportPdfBtn) return;
+    els.exportPdfBtn.disabled = true;
+    const prevText = els.exportPdfBtn.textContent;
+    els.exportPdfBtn.textContent = "Exporting...";
+
+    try {
+      const briefKey = await ensureBriefSavedForExport();
+      if (!briefKey) {
+        throw new Error("Generate or enter a brief before exporting PDF.");
+      }
+      const response = await fetch(
+        `/api/briefs/${encodeURIComponent(briefKey)}/export/pdf`
+      );
+      if (response.status === 403) {
+        const errData = await response.json().catch(() => ({}));
+        if (errData.billing) {
+          billingStatus = errData.billing;
+          renderBillingUI();
+        }
+        openPricingModal(
+          errData.error || "Upgrade to Pro (₹199/mo) to export Branded PDFs."
+        );
+        return;
+      }
+      if (!response.ok) {
+        const errData = await response.json().catch(() => ({}));
+        throw new Error(errData.error || `PDF export failed (${response.status})`);
+      }
+
+      const blob = await response.blob();
+      const filename = parseFilenameFromHeader(
+        response.headers.get("Content-Disposition")
+      );
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = filename;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setStatus(`Downloaded Branded PDF Scope Agreement (${filename}).`, "accent");
+    } catch (err) {
+      setStatus(`Unable to export PDF: ${err.message}`, "alert");
+    } finally {
+      els.exportPdfBtn.textContent = prevText;
+      updateExportButtonsState();
+    }
+  }
+
+  async function handleWhatsappSummary() {
+    if (!hasPaidExportPlan()) {
+      openPricingModal(
+        "WhatsApp Summary unlocks on Pro (₹199/mo). Upgrade below to copy formatted WhatsApp summaries."
+      );
+      return;
+    }
+    if (!els.whatsappSummaryBtn) return;
+    els.whatsappSummaryBtn.disabled = true;
+
+    try {
+      const briefKey = await ensureBriefSavedForExport();
+      if (!briefKey) {
+        throw new Error("Generate or enter a brief before exporting a WhatsApp summary.");
+      }
+      const response = await fetch(
+        `/api/briefs/${encodeURIComponent(briefKey)}/export/whatsapp`
+      );
+      const data = await response.json();
+      if (response.status === 403) {
+        if (data.billing) {
+          billingStatus = data.billing;
+          renderBillingUI();
+        }
+        openPricingModal(
+          data.error || "Upgrade to Pro (₹199/mo) to export WhatsApp summaries."
+        );
+        return;
+      }
+      if (!response.ok) {
+        throw new Error(data.error || `WhatsApp summary failed (${response.status})`);
+      }
+
+      await copyWithFeedback(
+        els.whatsappSummaryBtn,
+        "WhatsApp Summary",
+        data.summary || ""
+      );
+      setStatus(
+        "WhatsApp summary copied!",
+        "accent",
+        data.wa_me_url
+          ? { href: data.wa_me_url, label: "Open in WhatsApp" }
+          : null
+      );
+    } catch (err) {
+      setStatus(`Unable to build WhatsApp summary: ${err.message}`, "alert");
+    } finally {
+      updateExportButtonsState();
+    }
   }
 
   async function handleCopyQuestions() {
@@ -2180,7 +2309,12 @@
   els.generateBtn.addEventListener("click", handleGenerate);
   els.refineBtn.addEventListener("click", handleRefine);
   els.shareClientLinkBtn.addEventListener("click", handleShareClientLink);
-  els.copyBriefBtn.addEventListener("click", handleCopyBrief);
+  if (els.exportPdfBtn) {
+    els.exportPdfBtn.addEventListener("click", handleExportPdf);
+  }
+  if (els.whatsappSummaryBtn) {
+    els.whatsappSummaryBtn.addEventListener("click", handleWhatsappSummary);
+  }
   els.copyQuestionsBtn.addEventListener("click", handleCopyQuestions);
 
   els.clientMessage.addEventListener("input", () => {

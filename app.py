@@ -10,7 +10,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from flask import Flask, jsonify, redirect, render_template, request, session, url_for
+from flask import Flask, Response, jsonify, redirect, render_template, request, session, url_for
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from config import Config
@@ -24,6 +24,11 @@ from services.demo_store import (
     QuotaExceededError,
 )
 from services.extractor import ExtractorError, QuoteLockedExtractor
+from services.export_service import (
+    build_scope_agreement_pdf,
+    build_whatsapp_summary,
+    safe_pdf_filename,
+)
 from services.fork_engine import ForkEngine
 from services.input_guard import InputGuard, InputGuardError
 from services.llm_provider import LLMProvider, LLMProviderError
@@ -340,6 +345,89 @@ def create_app(
                     token, razorpay_configured=bool(key_id and key_secret)
                 ),
             }
+        )
+
+    @app.get("/api/briefs/<brief_key>/export/pdf")
+    @app.get("/api/workspace/briefs/<brief_key>/export/pdf")
+    def export_brief_pdf(brief_key: str):
+        token = session.get("workspace_token")
+        if not token:
+            return jsonify({"error": "Authentication required."}), 401
+        key_id, key_secret = _razorpay_credentials()
+        billing = demo_store.get_billing_status(
+            token, razorpay_configured=bool(key_id and key_secret)
+        )
+        if billing["plan_tier"] not in ("pro", "studio"):
+            return (
+                jsonify(
+                    {
+                        "error": "Upgrade to Pro (₹199/mo) to export Branded PDFs.",
+                        "code": "PLAN_UPGRADE_REQUIRED",
+                        "required_plan": "pro",
+                        "billing": billing,
+                    }
+                ),
+                403,
+            )
+
+        brief = demo_store.get_brief(token, brief_key)
+        if brief is None:
+            return jsonify({"error": "Brief not found."}), 404
+
+        share_url = (
+            url_for("client_share_page", slug=brief["share_slug"], _external=True)
+            if brief.get("share_slug")
+            else None
+        )
+        pdf_bytes = build_scope_agreement_pdf(
+            brief, plan_tier=billing["plan_tier"], share_url=share_url
+        )
+        filename = safe_pdf_filename(brief.get("project_title"))
+        return Response(
+            pdf_bytes,
+            mimetype="application/pdf",
+            headers={
+                "Content-Disposition": f'attachment; filename="{filename}"',
+                "Cache-Control": "no-store",
+            },
+        )
+
+    @app.get("/api/briefs/<brief_key>/export/whatsapp")
+    @app.get("/api/workspace/briefs/<brief_key>/export/whatsapp")
+    def export_brief_whatsapp(brief_key: str):
+        token = session.get("workspace_token")
+        if not token:
+            return jsonify({"error": "Authentication required."}), 401
+        key_id, key_secret = _razorpay_credentials()
+        billing = demo_store.get_billing_status(
+            token, razorpay_configured=bool(key_id and key_secret)
+        )
+        if billing["plan_tier"] not in ("pro", "studio"):
+            return (
+                jsonify(
+                    {
+                        "error": "Upgrade to Pro (₹199/mo) to export WhatsApp summaries.",
+                        "code": "PLAN_UPGRADE_REQUIRED",
+                        "required_plan": "pro",
+                        "billing": billing,
+                    }
+                ),
+                403,
+            )
+
+        brief = demo_store.get_brief(token, brief_key)
+        if brief is None:
+            return jsonify({"error": "Brief not found."}), 404
+
+        share_url = (
+            url_for("client_share_page", slug=brief["share_slug"], _external=True)
+            if brief.get("share_slug")
+            else None
+        )
+        return jsonify(
+            build_whatsapp_summary(
+                brief, share_url=share_url, plan_tier=billing["plan_tier"]
+            )
         )
 
     @app.get("/api/billing/status")
