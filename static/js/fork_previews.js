@@ -243,12 +243,15 @@
   }
 
   function renderGenericPreview(body, fork, opt, domain, params) {
-    body.appendChild(el("div", "preview-widget-title", `${fork.slot_label}: ${opt.label}`));
+    const slotTitle = fork.title || fork.slot_label || "Scope Option";
+    body.appendChild(el("div", "preview-widget-title", `${slotTitle}: ${opt.label}`));
     if (fork.slot === "languages") {
       const chips = el("div", "preview-chip-row");
       const langs =
         opt.option === "multi_region"
-          ? ["English", "हिन्दी", "Regional"]
+          ? domain === "product_order"
+            ? ["Calligraphy Card", "English", "हिन्दी"]
+            : ["English", "हिन्दी", "Regional"]
           : opt.option === "bilingual"
             ? ["English", "हिन्दी"]
             : ["English"];
@@ -262,18 +265,21 @@
         chips.appendChild(chip);
       });
       body.append(chips);
+      if (domain === "product_order") {
+        body.appendChild(el("div", "preview-muted-copy", describeOptionSummary(fork, opt, domain, params)));
+      }
       return;
     }
 
     if (domain === "product_order" && fork.slot === "content_owner") {
       body.appendChild(
-        el("div", "preview-muted-copy", `Inscription preview: "${params.inscription}" (${opt.label})`)
+        el("div", "preview-muted-copy", describeOptionSummary(fork, opt, domain, params))
       );
       return;
     }
 
     body.appendChild(
-      el("div", "preview-muted-copy", `Scope choice: ${opt.label} · ${opt.hours}h (${formatInr(opt.cost)})`)
+      el("div", "preview-muted-copy", describeOptionSummary(fork, opt, domain, params))
     );
   }
 
@@ -337,7 +343,6 @@
     if (customDesc) return customDesc;
 
     const optionKey = opt && opt.option ? String(opt.option) : "";
-    const slotKey = fork && fork.slot ? String(fork.slot) : "";
     const isProduct = domain === "product_order";
 
     const byOption = {
@@ -353,8 +358,12 @@
       request_callback: isProduct
         ? `Pickup at ${params.timeIst} or local two-wheeler courier dispatch.`
         : `Preferred IST callback window dropdown (e.g., ${params.timeIst}) without calendar sync.`,
-      member_portal: "Client account login with saved documents and order/project history.",
-      guest_checkout: "Private confirmation & status link via email/SMS—zero password friction.",
+      member_portal: isProduct
+        ? "Customer account & reorder history for repeat event or cake orders."
+        : "Client account login with saved documents and order/project history.",
+      guest_checkout: isProduct
+        ? "SMS / private confirmation link with live pickup or dispatch status."
+        : "Private confirmation & status link via email/SMS—zero password friction.",
       custom_dashboard: isProduct
         ? `Includes matching add-ons and dietary customization for the ${params.weight} order.`
         : "Full admin dashboard with role controls and lead/order management.",
@@ -365,13 +374,62 @@
         ? "Standard preparation without separate dietary variants or add-on batches."
         : "Clean static build managed by the developer with zero CMS overhead.",
       one_pager: isProduct
-        ? `Focused single-tier presentation for ${params.title}.`
+        ? `Focused 1 kg single-tier centerpiece for ${params.title} (10–15 guests).`
         : "Single streamlined landing page covering key details and enquiry CTA.",
-      small_3_5: "Core 3–5 page structure (Home, Services, Contact) tailored for quick launch.",
-      medium_6_10: "Expanded 6–10 page site with dedicated About, Blog/Resources, FAQ, and Contact.",
-      large_10_plus: "Comprehensive 10+ page architecture with deep catalog and resource sections.",
-      multi_region: "Multi-language support across English, Hindi, and regional copy.",
-      bilingual: "Bilingual content flow in English and Hindi.",
+      small_3_5: isProduct
+        ? "Balanced 2 kg two-tier centerpiece cake sized for around 25 guests."
+        : "Core 3–5 page structure (Home, Services, Contact) tailored for quick launch.",
+      medium_6_10: isProduct
+        ? "Generous 2.5–3 kg two-tier cake sized comfortably for 30–35 guests."
+        : "Expanded 6–10 page site with dedicated About, Blog/Resources, FAQ, and Contact.",
+      large_10_plus: isProduct
+        ? "Multi-tier centerpiece cake plus coordinated dessert table items for larger gatherings."
+        : "Comprehensive 10+ page architecture with deep catalog and resource sections.",
+      multi_region: isProduct
+        ? "Custom hand-lettered calligraphy gift cards matched to the celebration theme."
+        : "Multi-language support across English, Hindi, and regional copy.",
+      bilingual: isProduct
+        ? "Bilingual card and cake inscription crafted in English and Hindi."
+        : "Bilingual content flow in English and Hindi.",
+      single_language: isProduct
+        ? "Single-language celebration card and cake inscription."
+        : "Single-language site copy across all sections.",
+      client_supplied: isProduct
+        ? `Piped inscription ("${params.inscription}") and color theme confirmed by client.`
+        : "Client provides final copy, imagery, and brand assets ahead of build.",
+      collaborative_polish: isProduct
+        ? `Custom acrylic topper paired with piped buttercream finish for "${params.inscription}".`
+        : "Client shares rough draft copy with light editorial polish before launch.",
+      agency_copywriting: isProduct
+        ? `Bespoke sculpted fondant artwork and custom celebration styling for ${params.title}.`
+        : "Full copywriting, messaging hierarchy, and asset creation handled for the client.",
+      client_managed: isProduct
+        ? "Standard bakery cake box ready for counter pickup."
+        : "Deployed directly to client-managed hosting and DNS records.",
+      managed_setup: isProduct
+        ? "Reinforced cake box with chilled gel pack for safe local transit."
+        : "Managed hosting, SSL certificate, and DNS configuration included.",
+      enterprise_ci_cd: isProduct
+        ? "Insulated travel crate with cooling packs and celebration serving kit."
+        : "Automated staging environment, CI/CD pipeline, and uptime monitoring.",
+      one_round: isProduct
+        ? "One final flavor, filling, and inscription wording sign-off before prep."
+        : "One consolidated feedback & revision round before final launch.",
+      two_rounds: isProduct
+        ? "Two sketch and icing color adjustments prior to final preparation."
+        : "Two structured design and layout revision rounds.",
+      unlimited_sprint: isProduct
+        ? "Pre-event tasting sample box included with flavor and design adjustments."
+        : "Iterative sprint-based feedback rounds throughout the engagement.",
+      visual_signoff: isProduct
+        ? "Final weight, piping text, and allergen label photo sent on WhatsApp before dispatch."
+        : "Visual layout and mobile responsiveness spot-check prior to launch.",
+      checklist_qa: isProduct
+        ? "Verified scale weight (kg/g) and printed allergen declaration label attached to box."
+        : "Structured cross-browser, form validation, and link QA checklist.",
+      full_uat_accessibility: isProduct
+        ? "In-person cake tasting sign-off plus careful placement check at the venue."
+        : "Formal end-to-end UAT sign-off and accessibility compliance check.",
       none: isProduct
         ? "Standard bakery counter pickup only—no scheduled delivery flow."
         : "Not included in this phase to keep scope lean and timeline predictable.",
@@ -379,6 +437,9 @@
 
     if (byOption[optionKey]) return byOption[optionKey];
     const forkName = (fork && (fork.title || fork.slot_label)) || "this decision";
+    if (isProduct) {
+      return `Prepared for ${forkName}: ${formatHours(opt.hours)} prep effort (${formatInr(opt.cost)}).`;
+    }
     return `Selected for ${forkName}: ${formatHours(opt.hours)} estimated effort (${formatInr(opt.cost)}).`;
   }
 

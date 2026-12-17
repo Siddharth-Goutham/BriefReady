@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import json
+import shutil
+import subprocess
 import threading
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 
 from pydantic import ValidationError
@@ -12,6 +15,8 @@ from services.demo_store import DEMO_ACCOUNT
 from services.builder_agents import BuilderRunResult, ParallelBuilderGraph
 from services.decision_slots import (
     EFFORT_TABLE,
+    EFFORT_TABLES_BY_DOMAIN,
+    SLOT_LABELS_BY_DOMAIN,
     calculate_option_effort,
     normalize_builder_slots,
 )
@@ -739,6 +744,108 @@ class TestForksEndpointAndUI(unittest.TestCase):
             r3 = client.post("/api/forks", json={**payload, "bypass_cache": True})
             self.assertEqual(r3.status_code, 200)
             self.assertEqual(call_counts["calls"], 6)
+
+    def test_product_order_compact_previews_have_zero_website_copy_leaks(self):
+        node_bin = shutil.which("node")
+        if not node_bin:
+            self.skipTest("node runtime unavailable")
+
+        product_cases = []
+        for slot, options in EFFORT_TABLES_BY_DOMAIN["product_order"].items():
+            for opt_key, meta in options.items():
+                product_cases.append(
+                    {
+                        "slot": slot,
+                        "slot_label": SLOT_LABELS_BY_DOMAIN["product_order"][slot],
+                        "option": opt_key,
+                        "label": meta.label,
+                        "hours": meta.hours,
+                        "cost": meta.hours * 1000.0,
+                    }
+                )
+
+        script = r"""
+const fs = require("fs");
+const vm = require("vm");
+function makeNode(tag) {
+  const node = {
+    tagName: tag.toUpperCase(),
+    className: "",
+    _text: "",
+    children: [],
+    append(...kids) { for (const k of kids) this.appendChild(k); },
+    appendChild(k) { this.children.push(k); return k; },
+    addEventListener() {},
+    querySelectorAll() { return []; },
+    get classList() { return { add() {}, remove() {}, toggle() {} }; },
+    set textContent(v) { this._text = String(v ?? ""); },
+    get textContent() {
+      return this._text + this.children.map((c) => c.textContent).join(" ");
+    },
+    set innerHTML(v) { if (!v) { this.children = []; this._text = ""; } },
+  };
+  return node;
+}
+const ctx = {
+  window: {},
+  document: { createElement: makeNode },
+  console,
+};
+ctx.window = ctx;
+vm.runInNewContext(fs.readFileSync("static/js/fork_previews.js", "utf8"), ctx);
+const cases = JSON.parse(process.argv[1]);
+const outputs = cases.map((c) => {
+  const box = makeNode("div");
+  const fork = {
+    slot: c.slot,
+    slot_label: c.slot_label,
+    option_a: { option: c.option, label: c.label, hours: c.hours, cost: c.cost },
+    option_b: { option: c.option, label: c.label, hours: c.hours, cost: c.cost },
+  };
+  ctx.BriefReadyPreviews.renderCompactPreview(
+    box,
+    fork,
+    "a",
+    { domain: "product_order", projectTitle: "Aarav 30th Birthday Cake Order" },
+    () => {}
+  );
+  return { slot: c.slot, option: c.option, text: box.textContent };
+});
+process.stdout.write(JSON.stringify(outputs));
+"""
+        proc = subprocess.run(
+            [node_bin, "-e", script, json.dumps(product_cases)],
+            cwd=str(Path(__file__).resolve().parent.parent),
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        rendered = json.loads(proc.stdout)
+        self.assertEqual(len(rendered), len(product_cases))
+
+        forbidden_terms = ("page", "architecture", "catalog", "cms", "seo", "hosting", "browser", "uat")
+        by_key = {(item["slot"], item["option"]): item["text"] for item in rendered}
+        for (slot, option), text in by_key.items():
+            lowered = text.lower()
+            for term in forbidden_terms:
+                self.assertNotIn(
+                    term,
+                    lowered,
+                    f"Website copy '{term}' leaked into product_order preview ({slot}/{option}): {text}",
+                )
+
+        self.assertIn(
+            "Multi-tier centerpiece cake plus coordinated dessert table items for larger gatherings.",
+            by_key[("page_count", "large_10_plus")],
+        )
+        self.assertIn(
+            "Final weight, piping text, and allergen label photo sent on WhatsApp before dispatch.",
+            by_key[("acceptance_criteria", "visual_signoff")],
+        )
+        self.assertIn(
+            "In-person cake tasting sign-off plus careful placement check at the venue.",
+            by_key[("acceptance_criteria", "full_uat_accessibility")],
+        )
 
 
 if __name__ == "__main__":
