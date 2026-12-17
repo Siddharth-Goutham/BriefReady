@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import secrets
+import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any, Callable
@@ -578,6 +580,57 @@ def _build_demo_seed_specs() -> list[dict[str, Any]]:
     ]
 
 
+def _compute_pricing_summary(
+    *,
+    fork_analysis: dict[str, Any] | None,
+    share_data: dict[str, Any] | None,
+    hourly_rate: float,
+) -> dict[str, Any] | None:
+    if share_data and share_data.get("locked_at"):
+        locked_hours = float(share_data.get("locked_total_hours") or 0.0)
+        locked_cost = float(share_data.get("locked_total_cost") or 0.0)
+        return {
+            "mode": "locked",
+            "min_hours": round(locked_hours, 2),
+            "max_hours": round(locked_hours, 2),
+            "min_cost": round(locked_cost, 2),
+            "max_cost": round(locked_cost, 2),
+        }
+
+    forks = (fork_analysis or {}).get("forks") or []
+    included = [
+        f for f in forks if isinstance(f, dict) and f.get("included", True) is not False
+    ]
+    if not included:
+        return None
+
+    rate = float((fork_analysis or {}).get("hourly_rate") or hourly_rate or 1000.0)
+    min_hours = 0.0
+    max_hours = 0.0
+    min_cost = 0.0
+    max_cost = 0.0
+
+    for fork in included:
+        opt_a = fork.get("option_a") or {}
+        opt_b = fork.get("option_b") or {}
+        hrs_a = float(opt_a.get("hours") or 0.0)
+        hrs_b = float(opt_b.get("hours") or 0.0)
+        cost_a = float(opt_a["cost"]) if opt_a.get("cost") is not None else round(hrs_a * rate, 2)
+        cost_b = float(opt_b["cost"]) if opt_b.get("cost") is not None else round(hrs_b * rate, 2)
+        min_hours += min(hrs_a, hrs_b)
+        max_hours += max(hrs_a, hrs_b)
+        min_cost += min(cost_a, cost_b)
+        max_cost += max(cost_a, cost_b)
+
+    return {
+        "mode": "range",
+        "min_hours": round(min_hours, 2),
+        "max_hours": round(max_hours, 2),
+        "min_cost": round(min_cost, 2),
+        "max_cost": round(max_cost, 2),
+    }
+
+
 @dataclass(frozen=True)
 class WorkspaceBriefRecord:
     """Persisted workspace brief (Draft, Sent to Client, or Client Locked)."""
@@ -589,22 +642,31 @@ class WorkspaceBriefRecord:
     project_title: str
     client_message: str
     brief_draft: str
-    extraction_payload: dict[str, Any]
-    fork_analysis: dict[str, Any]
+    extraction_payload: dict[str, Any] | None
+    fork_analysis: dict[str, Any] | None
     hourly_rate: float
     domain: str
     share_slug: str | None
     sort_order: int
     created_at: str
     updated_at: str
+    checked_deliverables: dict[str, bool] | None = None
     share_data: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         effective_status = self.status
-        if self.share_data and self.share_data.get("locked_at"):
+        if effective_status == "done":
+            effective_status = "done"
+        elif self.share_data and self.share_data.get("locked_at"):
             effective_status = "locked"
         elif self.share_slug and effective_status == "draft":
             effective_status = "sent"
+
+        pricing_summary = _compute_pricing_summary(
+            fork_analysis=self.fork_analysis,
+            share_data=self.share_data,
+            hourly_rate=self.hourly_rate,
+        )
 
         return {
             "brief_id": self.brief_id,
@@ -621,6 +683,8 @@ class WorkspaceBriefRecord:
             "share_slug": self.share_slug,
             "share_path": f"/share/{self.share_slug}" if self.share_slug else None,
             "share_data": self.share_data,
+            "checked_deliverables": self.checked_deliverables or {},
+            "pricing_summary": pricing_summary,
             "sort_order": self.sort_order,
             "created_at": self.created_at,
             "updated_at": self.updated_at,
@@ -628,7 +692,7 @@ class WorkspaceBriefRecord:
 
 
 class DemoStore:
-    """Idempotent SQLite/PostgreSQL store for demo workspace sessions and seeded sample briefs."""
+    """Idempotent SQLite/PostgreSQL store for demo workspace sessions and workspace briefs."""
 
     def __init__(
         self,
@@ -665,6 +729,7 @@ class DemoStore:
                     hourly_rate {float_col} NOT NULL,
                     domain TEXT NOT NULL,
                     share_slug TEXT,
+                    checked_deliverables_json TEXT,
                     sort_order INTEGER NOT NULL DEFAULT 0,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL,
@@ -672,6 +737,46 @@ class DemoStore:
                 )
                 """
             )
+            if self._db.is_postgres:
+                conn.execute(
+                    "ALTER TABLE workspace_briefs ADD COLUMN IF NOT EXISTS checked_deliverables_json TEXT"
+                )
+            else:
+                cols = {
+                    row["name"]
+                    for row in conn.execute("PRAGMA table_info(workspace_briefs)").fetchall()
+                }
+                if "checked_deliverables_json" not in cols:
+                    conn.execute(
+                        "ALTER TABLE workspace_briefs ADD COLUMN checked_deliverables_json TEXT"
+                    )
+
+    def _row_to_dict(self, row: Any) -> dict[str, Any]:
+        slug = row["share_slug"]
+        share_record = self._share_store.get_share(slug) if slug else None
+        raw_ext = row["extraction_json"]
+        raw_forks = row["fork_analysis_json"]
+        raw_checked = row["checked_deliverables_json"] if "checked_deliverables_json" in row.keys() else None
+        record = WorkspaceBriefRecord(
+            brief_id=row["brief_id"],
+            workspace_token=row["workspace_token"],
+            brief_key=row["brief_key"],
+            status=row["status"],
+            project_title=row["project_title"],
+            client_message=row["client_message"],
+            brief_draft=row["brief_draft"],
+            extraction_payload=json.loads(raw_ext) if raw_ext else None,
+            fork_analysis=json.loads(raw_forks) if raw_forks else None,
+            hourly_rate=float(row["hourly_rate"]),
+            domain=row["domain"],
+            share_slug=slug,
+            sort_order=int(row["sort_order"]),
+            created_at=row["created_at"],
+            updated_at=row["updated_at"],
+            checked_deliverables=json.loads(raw_checked) if raw_checked else {},
+            share_data=share_record.to_dict() if share_record else None,
+        )
+        return record.to_dict()
 
     def seed_demo_workspace(self, workspace_token: str = DEMO_WORKSPACE_TOKEN) -> list[dict[str, Any]]:
         """Idempotently seed the demo workspace briefs and their /share/<slug> links."""
@@ -686,8 +791,9 @@ class DemoStore:
                     INSERT INTO workspace_briefs (
                         brief_id, workspace_token, brief_key, status, project_title,
                         client_message, brief_draft, extraction_json, fork_analysis_json,
-                        hourly_rate, domain, share_slug, sort_order, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        hourly_rate, domain, share_slug, checked_deliverables_json,
+                        sort_order, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT(brief_id) DO NOTHING
                     """,
                     (
@@ -703,6 +809,7 @@ class DemoStore:
                         float(spec["hourly_rate"]),
                         spec["domain"],
                         spec.get("share_slug"),
+                        json.dumps({}),
                         int(spec["sort_order"]),
                         now,
                         now,
@@ -752,32 +859,269 @@ class DemoStore:
                 """
                 SELECT * FROM workspace_briefs
                 WHERE workspace_token = ?
-                ORDER BY sort_order ASC, created_at ASC
+                ORDER BY sort_order ASC, brief_key DESC
                 """,
                 (workspace_token,),
             ).fetchall()
 
-        results: list[dict[str, Any]] = []
-        for row in rows:
-            slug = row["share_slug"]
-            share_record = self._share_store.get_share(slug) if slug else None
-            record = WorkspaceBriefRecord(
-                brief_id=row["brief_id"],
-                workspace_token=row["workspace_token"],
-                brief_key=row["brief_key"],
-                status=row["status"],
-                project_title=row["project_title"],
-                client_message=row["client_message"],
-                brief_draft=row["brief_draft"],
-                extraction_payload=json.loads(row["extraction_json"]),
-                fork_analysis=json.loads(row["fork_analysis_json"]),
-                hourly_rate=float(row["hourly_rate"]),
-                domain=row["domain"],
-                share_slug=slug,
-                sort_order=int(row["sort_order"]),
-                created_at=row["created_at"],
-                updated_at=row["updated_at"],
-                share_data=share_record.to_dict() if share_record else None,
+        return [self._row_to_dict(row) for row in rows]
+
+    def get_brief(self, workspace_token: str, brief_key: str) -> dict[str, Any] | None:
+        if not workspace_token or not brief_key:
+            return None
+        with self._connect() as conn:
+            row = conn.execute(
+                """
+                SELECT * FROM workspace_briefs
+                WHERE workspace_token = ? AND brief_key = ?
+                """,
+                (workspace_token, brief_key),
+            ).fetchone()
+        return self._row_to_dict(row) if row else None
+
+    def upsert_brief(
+        self,
+        workspace_token: str,
+        *,
+        brief_key: str | None = None,
+        project_title: str = "Client Project Brief",
+        client_message: str = "",
+        brief_draft: str = "",
+        extraction_payload: dict[str, Any] | None = None,
+        fork_analysis: dict[str, Any] | None = None,
+        hourly_rate: float = 1000.0,
+        domain: str = "digital_web",
+        share_slug: str | None = None,
+        checked_deliverables: dict[str, bool] | None = None,
+    ) -> dict[str, Any]:
+        """Create or update a workspace brief without deleting or duplicating existing briefs."""
+        clean_key = (brief_key or "").strip() or f"brief-{int(time.time() * 1000)}-{secrets.token_hex(2)}"
+        brief_id = f"{workspace_token}:{clean_key}"
+        now = _utc_and_ist_timestamp()
+        clean_title = (project_title or "").strip() or "Client Project Brief"
+        clean_domain = domain if domain in ("digital_web", "product_order") else "digital_web"
+        resolved_rate = float(hourly_rate) if float(hourly_rate or 0) > 0 else 1000.0
+
+        with self._connect() as conn:
+            existing = conn.execute(
+                "SELECT * FROM workspace_briefs WHERE brief_id = ?",
+                (brief_id,),
+            ).fetchone()
+
+            resolved_slug = (
+                share_slug.strip()
+                if share_slug and share_slug.strip()
+                else (existing["share_slug"] if existing else None)
             )
-            results.append(record.to_dict())
-        return results
+            share_record = self._share_store.get_share(resolved_slug) if resolved_slug else None
+            is_done = bool(existing and existing["status"] == "done")
+            is_locked = bool(
+                (share_record and share_record.locked_at)
+                or (existing and existing["status"] == "locked")
+            )
+
+            if existing and (is_done or is_locked):
+                # Preserve done/locked brief scope & forks; allow deliverable checklist ticks only.
+                preserved_status = "done" if is_done else "locked"
+                checked_json = (
+                    json.dumps(checked_deliverables, ensure_ascii=False)
+                    if checked_deliverables is not None
+                    else existing["checked_deliverables_json"]
+                )
+                conn.execute(
+                    """
+                    UPDATE workspace_briefs
+                    SET status = ?,
+                        checked_deliverables_json = ?,
+                        updated_at = ?
+                    WHERE brief_id = ?
+                    """,
+                    (preserved_status, checked_json, now, brief_id),
+                )
+            elif existing:
+                next_status = "sent" if resolved_slug else "draft"
+                ext_json = (
+                    json.dumps(extraction_payload, ensure_ascii=False)
+                    if extraction_payload is not None
+                    else existing["extraction_json"]
+                )
+                forks_json = (
+                    json.dumps(fork_analysis, ensure_ascii=False)
+                    if fork_analysis is not None
+                    else existing["fork_analysis_json"]
+                )
+                checked_json = (
+                    json.dumps(checked_deliverables, ensure_ascii=False)
+                    if checked_deliverables is not None
+                    else existing["checked_deliverables_json"]
+                )
+                conn.execute(
+                    """
+                    UPDATE workspace_briefs
+                    SET status = ?,
+                        project_title = ?,
+                        client_message = ?,
+                        brief_draft = ?,
+                        extraction_json = ?,
+                        fork_analysis_json = ?,
+                        hourly_rate = ?,
+                        domain = ?,
+                        share_slug = ?,
+                        checked_deliverables_json = ?,
+                        updated_at = ?
+                    WHERE brief_id = ?
+                    """,
+                    (
+                        next_status,
+                        clean_title,
+                        client_message,
+                        brief_draft,
+                        ext_json,
+                        forks_json,
+                        resolved_rate,
+                        clean_domain,
+                        resolved_slug,
+                        checked_json,
+                        now,
+                        brief_id,
+                    ),
+                )
+            else:
+                next_status = "sent" if resolved_slug else "draft"
+                conn.execute(
+                    """
+                    INSERT INTO workspace_briefs (
+                        brief_id, workspace_token, brief_key, status, project_title,
+                        client_message, brief_draft, extraction_json, fork_analysis_json,
+                        hourly_rate, domain, share_slug, checked_deliverables_json,
+                        sort_order, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        brief_id,
+                        workspace_token,
+                        clean_key,
+                        next_status,
+                        clean_title,
+                        client_message,
+                        brief_draft,
+                        json.dumps(extraction_payload, ensure_ascii=False)
+                        if extraction_payload is not None
+                        else "",
+                        json.dumps(fork_analysis, ensure_ascii=False)
+                        if fork_analysis is not None
+                        else "",
+                        resolved_rate,
+                        clean_domain,
+                        resolved_slug,
+                        json.dumps(checked_deliverables or {}, ensure_ascii=False),
+                        0,
+                        now,
+                        now,
+                    ),
+                )
+
+            row = conn.execute(
+                "SELECT * FROM workspace_briefs WHERE brief_id = ?",
+                (brief_id,),
+            ).fetchone()
+        return self._row_to_dict(row)
+
+    def attach_share_slug(
+        self,
+        workspace_token: str,
+        brief_key: str | None,
+        slug: str,
+        *,
+        project_title: str = "Client Project Brief",
+        summary_text: str = "",
+        brief_draft: str = "",
+        hourly_rate: float = 1000.0,
+        domain: str = "digital_web",
+    ) -> dict[str, Any]:
+        """Link a /share/<slug> to an existing brief (marking it Sent to Client) or create one."""
+        if brief_key:
+            existing = self.get_brief(workspace_token, brief_key)
+            if existing is not None:
+                return self.upsert_brief(
+                    workspace_token,
+                    brief_key=brief_key,
+                    project_title=project_title or existing["project_title"],
+                    client_message=existing["client_message"] or summary_text,
+                    brief_draft=brief_draft or existing["brief_draft"],
+                    extraction_payload=existing["extraction_payload"],
+                    fork_analysis=existing["fork_analysis"],
+                    hourly_rate=hourly_rate,
+                    domain=domain,
+                    share_slug=slug,
+                    checked_deliverables=existing["checked_deliverables"],
+                )
+
+        # Fallback: check if any row in this workspace already points to this slug
+        with self._connect() as conn:
+            matched = conn.execute(
+                "SELECT brief_key FROM workspace_briefs WHERE workspace_token = ? AND share_slug = ?",
+                (workspace_token, slug),
+            ).fetchone()
+        if matched:
+            return self.attach_share_slug(
+                workspace_token,
+                matched["brief_key"],
+                slug,
+                project_title=project_title,
+                summary_text=summary_text,
+                brief_draft=brief_draft,
+                hourly_rate=hourly_rate,
+                domain=domain,
+            )
+
+        return self.upsert_brief(
+            workspace_token,
+            project_title=project_title,
+            client_message=summary_text,
+            brief_draft=brief_draft,
+            hourly_rate=hourly_rate,
+            domain=domain,
+            share_slug=slug,
+        )
+
+    def mark_share_locked(self, slug: str) -> None:
+        """Persist 'locked' status in workspace_briefs when a client locks /share/<slug>."""
+        if not slug:
+            return
+        now = _utc_and_ist_timestamp()
+        with self._connect() as conn:
+            conn.execute(
+                """
+                UPDATE workspace_briefs
+                SET status = 'locked', updated_at = ?
+                WHERE share_slug = ? AND status != 'done'
+                """,
+                (now, slug),
+            )
+
+    def mark_brief_done(self, workspace_token: str, brief_key: str) -> dict[str, Any] | None:
+        """Mark a workspace brief as 'done' in SQLite and return the updated brief."""
+        if not workspace_token or not brief_key:
+            return None
+        now = _utc_and_ist_timestamp()
+        with self._connect() as conn:
+            existing = conn.execute(
+                """
+                SELECT brief_id FROM workspace_briefs
+                WHERE workspace_token = ? AND brief_key = ?
+                """,
+                (workspace_token, brief_key),
+            ).fetchone()
+            if existing is None:
+                return None
+            conn.execute(
+                """
+                UPDATE workspace_briefs
+                SET status = 'done', updated_at = ?
+                WHERE brief_id = ?
+                """,
+                (now, existing["brief_id"]),
+            )
+        return self.get_brief(workspace_token, brief_key)
+

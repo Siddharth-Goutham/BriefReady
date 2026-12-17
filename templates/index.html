@@ -17,9 +17,17 @@
       <span class="brand-subtitle">Client Scoping Workspace</span>
     </div>
     <div class="topbar-meta">
-      {% if user_email %}
-      <span class="mono-tag topbar-user-tag">{{ user_email }}</span>
-      {% endif %}
+      <button
+        type="button"
+        id="workspace-drawer-btn"
+        class="btn btn-secondary btn-compact drawer-toggle-btn"
+        aria-expanded="false"
+        aria-controls="workspace-drawer"
+      >
+        <span aria-hidden="true">☰</span>
+        <span>Workspace</span>
+        <span id="workspace-count-badge" class="drawer-count-badge">{{ demo_bootstrap.briefs | length }}</span>
+      </button>
       <button type="button" id="sign-out-btn" class="btn btn-subtle btn-compact">
         Sign Out
       </button>
@@ -84,6 +92,9 @@
           </p>
         </div>
         <div class="header-actions-row">
+          <button type="button" id="mark-done-btn" class="btn btn-secondary btn-compact" disabled>
+            Mark as Done
+          </button>
           <button type="button" id="share-client-link-btn" class="btn btn-secondary btn-compact" disabled>
             Share Client Link
           </button>
@@ -245,6 +256,74 @@
       </div>
     </section>
   </main>
+
+  <div id="workspace-drawer-backdrop" class="drawer-backdrop" hidden></div>
+  <aside
+    id="workspace-drawer"
+    class="workspace-drawer"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="workspace-drawer-title"
+    aria-hidden="true"
+    tabindex="-1"
+  >
+    <div class="drawer-head">
+      <div>
+        <span class="step-tag">Workspace &amp; Clients</span>
+        <h2 id="workspace-drawer-title" class="drawer-title">Manage Clients</h2>
+      </div>
+      <button
+        type="button"
+        id="close-drawer-btn"
+        class="btn btn-subtle btn-compact drawer-close-btn"
+        aria-label="Close workspace drawer"
+      >
+        ✕
+      </button>
+    </div>
+
+    <div class="drawer-actions">
+      <button type="button" id="new-client-brief-btn" class="btn btn-primary drawer-new-btn">
+        + New Client Brief
+      </button>
+    </div>
+
+    <div class="drawer-section-head">
+      <span class="field-label">Saved Briefs</span>
+      <span id="drawer-sync-label" class="drawer-sync-label">Live status</span>
+    </div>
+
+    <div id="manage-clients-list" class="manage-clients-list" role="list"></div>
+
+    <div class="drawer-footer">
+      <button type="button" id="drawer-cancel-btn" class="btn btn-subtle drawer-cancel-btn">
+        Cancel
+      </button>
+    </div>
+  </aside>
+
+  <div
+    id="confirm-done-modal"
+    class="confirm-modal-backdrop"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="confirm-done-title"
+    hidden
+  >
+    <div class="confirm-modal">
+      <span class="step-tag">Confirm Completion</span>
+      <h3 id="confirm-done-title" class="confirm-modal-title">Mark Brief as Done?</h3>
+      <p class="confirm-modal-message">Are you sure you want to mark this brief as done?</p>
+      <div class="confirm-modal-actions">
+        <button type="button" id="confirm-done-cancel-btn" class="btn btn-subtle btn-compact">
+          Cancel
+        </button>
+        <button type="button" id="confirm-done-submit-btn" class="btn btn-primary btn-compact">
+          Yes, Mark as Done
+        </button>
+      </div>
+    </div>
+  </div>
 
   <script id="demo-bootstrap-data" type="application/json">{{ demo_bootstrap | tojson }}</script>
 </div>

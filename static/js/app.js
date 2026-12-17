@@ -57,6 +57,20 @@
     copyBriefBtn: document.getElementById("copy-brief-btn"),
     statusBanner: document.getElementById("status-banner"),
     signOutBtn: document.getElementById("sign-out-btn"),
+    workspaceDrawerBtn: document.getElementById("workspace-drawer-btn"),
+    workspaceCountBadge: document.getElementById("workspace-count-badge"),
+    workspaceDrawerBackdrop: document.getElementById("workspace-drawer-backdrop"),
+    workspaceDrawer: document.getElementById("workspace-drawer"),
+    closeDrawerBtn: document.getElementById("close-drawer-btn"),
+    drawerCancelBtn: document.getElementById("drawer-cancel-btn"),
+    newClientBriefBtn: document.getElementById("new-client-brief-btn"),
+    manageClientsList: document.getElementById("manage-clients-list"),
+    drawerSyncLabel: document.getElementById("drawer-sync-label"),
+    markDoneBtn: document.getElementById("mark-done-btn"),
+    confirmDoneModal: document.getElementById("confirm-done-modal"),
+    confirmDoneCancelBtn: document.getElementById("confirm-done-cancel-btn"),
+    confirmDoneSubmitBtn: document.getElementById("confirm-done-submit-btn"),
+    demoBootstrapEl: document.getElementById("demo-bootstrap-data"),
   };
 
   const maxChars = Number(els.clientMessage.dataset.maxChars) || 8000;
@@ -68,10 +82,74 @@
   let sharePollTimer = null;
   let checkedDeliverables = {};
   let sourceVisible = true;
+  let workspaceBriefs = [];
+  let activeBriefKey = null;
+  let activeBriefStatus = null;
+  let drawerOpen = false;
+  let drawerCloseTimer = null;
+  let confirmDoneOpen = false;
+  let persistTimer = null;
   const copyTimers = new WeakMap();
 
   function isClientLocked() {
     return Boolean(lockedShareData && lockedShareData.locked_at);
+  }
+
+  function isBriefDone() {
+    return activeBriefStatus === "done";
+  }
+
+  function isBriefImmutable() {
+    return isClientLocked() || isBriefDone();
+  }
+
+  function updateActiveBriefStatusUI() {
+    if (els.markDoneBtn) {
+      const hasBriefContent = Boolean(
+        activeBriefKey ||
+          lastExtraction ||
+          (els.briefContent && els.briefContent.value.trim())
+      );
+      if (isBriefDone()) {
+        els.markDoneBtn.disabled = true;
+        els.markDoneBtn.classList.add("is-done");
+        els.markDoneBtn.textContent = "Done";
+        els.markDoneBtn.title = "This brief has been marked as Done.";
+      } else {
+        els.markDoneBtn.classList.remove("is-done");
+        els.markDoneBtn.removeAttribute("title");
+        els.markDoneBtn.textContent = "Mark as Done";
+        els.markDoneBtn.disabled = !hasBriefContent;
+      }
+    }
+  }
+
+  function applyWorkspaceLockReadOnlyState() {
+    const locked = isBriefImmutable();
+    if (els.clientMessage) {
+      els.clientMessage.readOnly = locked;
+    }
+    if (els.briefTitle) {
+      els.briefTitle.readOnly = locked;
+    }
+    if (els.briefContent) {
+      els.briefContent.readOnly = locked;
+    }
+    if (els.refineInstruction) {
+      els.refineInstruction.readOnly = locked;
+    }
+    if (els.generateBtn) {
+      els.generateBtn.disabled = locked;
+    }
+    if (els.refineBtn) {
+      els.refineBtn.disabled = locked;
+    }
+    if (els.loadSampleBtn) {
+      els.loadSampleBtn.disabled = locked;
+    }
+    if (els.loadBakerySampleBtn) {
+      els.loadBakerySampleBtn.disabled = locked;
+    }
   }
 
   function updateShareButtonState() {
@@ -124,11 +202,25 @@
       return;
     }
 
+    if (isBriefDone() && !isClientLocked()) {
+      const existingTimer = copyTimers.get(els.shareClientLinkBtn);
+      if (existingTimer) {
+        clearTimeout(existingTimer);
+        copyTimers.delete(els.shareClientLinkBtn);
+      }
+      els.shareClientLinkBtn.disabled = true;
+      els.shareClientLinkBtn.classList.remove("is-copied");
+      els.shareClientLinkBtn.textContent = "Share Client Link";
+      updateActiveBriefStatusUI();
+      return;
+    }
+
     els.shareClientLinkBtn.disabled = false;
     if (!copyTimers.has(els.shareClientLinkBtn)) {
       els.shareClientLinkBtn.classList.remove("is-copied");
       els.shareClientLinkBtn.textContent = "Share Client Link";
     }
+    updateActiveBriefStatusUI();
   }
 
   function updateCharCounter() {
@@ -158,12 +250,15 @@
       }
       if (saved.shareSlug) shareSlug = saved.shareSlug;
       if (saved.lockedShareData) lockedShareData = saved.lockedShareData;
+      if (saved.activeBriefKey) activeBriefKey = saved.activeBriefKey;
+      if (saved.activeBriefStatus) activeBriefStatus = saved.activeBriefStatus;
       if (saved.extractionPayload) {
         renderExtraction(saved.extractionPayload);
       }
       if (saved.forkAnalysis) {
         renderForks(saved.forkAnalysis);
       }
+      applyWorkspaceLockReadOnlyState();
       updateShareButtonState();
       if (shareSlug) {
         syncShareStatus();
@@ -189,6 +284,8 @@
         shareSlug,
         lockedShareData,
         checkedDeliverables,
+        activeBriefKey,
+        activeBriefStatus,
       })
     );
   }
@@ -201,8 +298,12 @@
   }
 
   function setBusy(busy) {
-    els.generateBtn.disabled = busy;
-    els.refineBtn.disabled = busy;
+    if (busy) {
+      els.generateBtn.disabled = true;
+      els.refineBtn.disabled = true;
+    } else {
+      applyWorkspaceLockReadOnlyState();
+    }
   }
 
   function appendPill(container, text, modifier = "") {
@@ -417,7 +518,7 @@
     const section = document.createElement("div");
     const heading = document.createElement("h3");
     heading.className = "extraction-group-title";
-    heading.textContent = title;
+    heading.textContent = `${title} (${validItems.length})`;
     section.appendChild(heading);
 
     const list = document.createElement("div");
@@ -456,6 +557,7 @@
         checkedDeliverables[key] = checkbox.checked;
         li.classList.toggle("is-checked", checkbox.checked);
         saveDraft();
+        scheduleServerSync();
       });
 
       const textSpan = document.createElement("span");
@@ -538,16 +640,9 @@
     els.extractionGroups.innerHTML = "";
     renderSection("Confirmed", confirmed, "confirmed");
     renderSection("Unclear (To Be Confirmed)", unclear, "unclear");
-    renderSection("Missing (To Be Confirmed)", missing, "missing");
-
-    const renderedConfirmed = els.extractionGroups.querySelectorAll(".extraction-item.is-confirmed").length;
-    const renderedUnclear = els.extractionGroups.querySelectorAll(".extraction-item.is-unclear").length;
-    const renderedMissing = els.extractionGroups.querySelectorAll(".extraction-item.is-missing").length;
+    renderSection("Missing", missing, "missing");
 
     els.gateSummary.innerHTML = "";
-    appendPill(els.gateSummary, `${renderedConfirmed} Confirmed`, "is-confirmed");
-    appendPill(els.gateSummary, `${renderedUnclear} Unclear`, "is-amber");
-    appendPill(els.gateSummary, `${renderedMissing} Missing`, "is-coral");
 
     if (guard.emails_masked || guard.phones_masked) {
       appendPill(
@@ -564,9 +659,11 @@
       );
     }
     if (lockedShareData && lockedShareData.locked_at) {
+      const hrs = lockedShareData.locked_total_hours;
+      const hrsText = hrs !== undefined && hrs !== null ? `${formatHours(hrs)} · ` : "";
       appendPill(
         els.gateSummary,
-        `Client Locked · ${formatCurrency(lockedShareData.locked_total_cost)}`,
+        `Client Locked · ${hrsText}${formatCurrency(lockedShareData.locked_total_cost)}`,
         "is-confirmed"
       );
     }
@@ -578,8 +675,7 @@
 
     els.checklistEmpty.hidden = !(els.deliverablesBox.hidden && els.questionsBox.hidden);
 
-    els.extractionResults.hidden =
-      renderedConfirmed === 0 && renderedUnclear === 0 && renderedMissing === 0;
+    els.extractionResults.hidden = els.gateSummary.children.length === 0;
   }
 
   async function copyWithFeedback(buttonEl, defaultLabel, text) {
@@ -649,7 +745,7 @@
   }
 
   function renderForks(analysis) {
-    const isLocked = isClientLocked();
+    const isLocked = isBriefImmutable();
     els.hourlyRateInput.readOnly = isLocked;
     if (isLocked) {
       els.hourlyRateInput.setAttribute("aria-readonly", "true");
@@ -727,6 +823,7 @@
             fork.included = includeBox.checked;
             recalculateForkTotals();
             saveDraft();
+            scheduleServerSync();
           });
           includeLabel.append(includeBox, document.createTextNode("Include"));
           controls.appendChild(includeLabel);
@@ -762,11 +859,13 @@
           const isClientChosen =
             (sideKey === "a" && lockedPick === "option_a") ||
             (sideKey === "b" && lockedPick === "option_b");
+          const isClientNotChosen = Boolean(lockedPick && !isClientChosen);
           const box = document.createElement("div");
           box.className =
             `fork-option-box ${cssClass}` +
             (previewSides[fork.slot] === sideKey ? " is-previewing" : "") +
-            (isClientChosen ? " is-client-chosen" : "");
+            (isClientChosen ? " is-client-chosen" : "") +
+            (isClientNotChosen ? " is-client-not-chosen" : "");
           box.dataset.side = sideKey;
           box.style.cursor = "pointer";
 
@@ -802,6 +901,7 @@
             recalculateForkTotals();
             refreshPreview();
             saveDraft();
+            scheduleServerSync();
           });
           hoursLabel.appendChild(hoursInput);
           effortRow.appendChild(hoursLabel);
@@ -811,6 +911,11 @@
             chosenTag.className = "fork-chosen-tag";
             chosenTag.textContent = "Chosen";
             effortRow.appendChild(chosenTag);
+          } else if (isClientNotChosen) {
+            const notChosenTag = document.createElement("span");
+            notChosenTag.className = "fork-not-chosen-tag";
+            notChosenTag.textContent = "Not chosen";
+            effortRow.appendChild(notChosenTag);
           }
 
           box.append(top, effortRow);
@@ -898,6 +1003,7 @@
       }
       renderForks(data);
       saveDraft();
+      await persistCurrentBriefToServer();
     } catch (err) {
       els.forksEmpty.hidden = true;
       els.forksErrorText.textContent = formatForkErrorMessage(err.message);
@@ -939,9 +1045,11 @@
       stopShareLockPolling();
       shareSlug = null;
       lockedShareData = null;
+      activeBriefStatus = "draft";
       Object.keys(previewSides).forEach((key) => {
         delete previewSides[key];
       });
+      applyWorkspaceLockReadOnlyState();
       updateShareButtonState();
       els.briefTitle.value = data.project_title || "Client Project Brief";
       els.briefContent.value = toPlainBriefText(data.brief_markdown || "");
@@ -949,6 +1057,7 @@
       updateShareButtonState();
       activateTab("breakdown");
       saveDraft();
+      await persistCurrentBriefToServer();
 
       const maskNote =
         data.guard && (data.guard.emails_masked || data.guard.phones_masked)
@@ -999,6 +1108,7 @@
       els.refineInstruction.value = "";
       updateShareButtonState();
       saveDraft();
+      await persistCurrentBriefToServer();
       setStatus("Brief updated.");
     } catch (err) {
       setStatus(`Unable to refine brief: ${err.message}`, "alert");
@@ -1049,8 +1159,10 @@
         if (forkAnalysis) {
           renderForks(forkAnalysis);
         }
+        applyWorkspaceLockReadOnlyState();
         updateShareButtonState();
         saveDraft();
+        refreshWorkspaceBriefs();
         if (!prevLockedAt && data.locked_at) {
           setStatus(`Client locked choices (${data.locked_at}).`, "accent");
         }
@@ -1080,6 +1192,7 @@
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          brief_key: activeBriefKey,
           slug: shareSlug,
           project_title: els.briefTitle.value.trim() || "Client Project Brief",
           summary_text:
@@ -1113,8 +1226,16 @@
 
       shareSlug = data.slug;
       lockedShareData = data;
+      if (activeBriefStatus !== "done") {
+        activeBriefStatus = "sent";
+      }
+      if (data.brief && data.brief.brief_key) {
+        activeBriefKey = data.brief.brief_key;
+        activeBriefStatus = data.brief.status || activeBriefStatus;
+      }
       saveDraft();
       startShareLockPolling();
+      refreshWorkspaceBriefs();
 
       try {
         await navigator.clipboard.writeText(data.share_url);
@@ -1183,7 +1304,11 @@
     setSourceVisible(!sourceVisible);
   });
 
-  els.clearBtn.addEventListener("click", () => {
+  function resetWorkspaceForNewBrief(statusMessage = "Cleared workspace.") {
+    if (persistTimer) {
+      clearTimeout(persistTimer);
+      persistTimer = null;
+    }
     els.clientMessage.value = "";
     els.briefTitle.value = "";
     els.briefContent.value = "";
@@ -1192,19 +1317,31 @@
     stopShareLockPolling();
     shareSlug = null;
     lockedShareData = null;
+    activeBriefKey = null;
+    activeBriefStatus = null;
+    Object.keys(previewSides).forEach((key) => {
+      delete previewSides[key];
+    });
     renderExtraction(null);
     renderForks(null);
+    applyWorkspaceLockReadOnlyState();
     updateShareButtonState();
+    renderManageClients();
     activateTab("draft");
     updateCharCounter();
     localStorage.removeItem(STORAGE_KEY);
-    setStatus("Cleared workspace.");
+    setStatus(statusMessage);
+  }
+
+  els.clearBtn.addEventListener("click", () => {
+    resetWorkspaceForNewBrief("Cleared workspace.");
   });
 
   els.hourlyRateInput.addEventListener("input", () => {
     if (isClientLocked()) return;
     recalculateForkTotals();
     saveDraft();
+    scheduleServerSync();
   });
 
   els.refreshForksBtn.addEventListener("click", () => {
@@ -1238,6 +1375,7 @@
     }
     updateShareButtonState();
     saveDraft();
+    scheduleServerSync();
     activateTab("draft");
     setStatus("Updated Brief Draft with included forks.");
   });
@@ -1249,6 +1387,442 @@
         syncShareStatus();
       }
     });
+  });
+
+  function getBriefStatusMeta(status) {
+    if (status === "done") {
+      return { text: "Done", modifier: "is-confirmed" };
+    }
+    if (status === "locked") {
+      return { text: "Client Locked", modifier: "is-confirmed" };
+    }
+    if (status === "sent") {
+      return { text: "Sent to Client", modifier: "is-amber" };
+    }
+    return { text: "Draft", modifier: "is-peach" };
+  }
+
+  function formatBriefPricingSummary(brief) {
+    const summary = brief && brief.pricing_summary;
+    if (!summary) {
+      return "Scope draft";
+    }
+    const minH = formatHours(summary.min_hours);
+    const maxH = formatHours(summary.max_hours);
+    const minC = formatCurrency(summary.min_cost);
+    const maxC = formatCurrency(summary.max_cost);
+    if (summary.mode === "locked" || (minH === maxH && minC === maxC)) {
+      return `${minH} · ${minC}`;
+    }
+    return `${minH}–${maxH} · ${minC}–${maxC}`;
+  }
+
+  function renderManageClients() {
+    if (els.workspaceCountBadge) {
+      els.workspaceCountBadge.textContent = String(workspaceBriefs.length);
+    }
+    if (!els.manageClientsList) return;
+    els.manageClientsList.innerHTML = "";
+
+    if (workspaceBriefs.length === 0) {
+      const empty = document.createElement("p");
+      empty.className = "empty-tab-note";
+      empty.textContent = "No saved briefs yet. Paste a client message to generate your first brief.";
+      els.manageClientsList.appendChild(empty);
+      return;
+    }
+
+    workspaceBriefs.forEach((brief) => {
+      const card = document.createElement("div");
+      card.className =
+        "client-drawer-card" + (brief.brief_key === activeBriefKey ? " is-active" : "");
+      card.setAttribute("role", "button");
+      card.setAttribute("tabindex", "0");
+      card.dataset.briefKey = brief.brief_key;
+
+      const topRow = document.createElement("div");
+      topRow.className = "client-drawer-card-top";
+
+      const title = document.createElement("span");
+      title.className = "client-drawer-title";
+      title.textContent = brief.project_title || "Untitled Client Brief";
+      topRow.appendChild(title);
+
+      const meta = getBriefStatusMeta(brief.status);
+      appendPill(topRow, meta.text, meta.modifier);
+      card.appendChild(topRow);
+
+      const metaRow = document.createElement("div");
+      metaRow.className = "client-drawer-meta";
+
+      const priceSpan = document.createElement("span");
+      priceSpan.className = "client-drawer-price";
+      priceSpan.textContent = formatBriefPricingSummary(brief);
+      metaRow.appendChild(priceSpan);
+
+      card.appendChild(metaRow);
+
+      const selectHandler = () => loadBriefIntoWorkspace(brief);
+      card.addEventListener("click", selectHandler);
+      card.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          selectHandler();
+        }
+      });
+
+      els.manageClientsList.appendChild(card);
+    });
+  }
+
+  function loadBriefIntoWorkspace(brief) {
+    if (!brief) return;
+    if (persistTimer) {
+      clearTimeout(persistTimer);
+      persistTimer = null;
+    }
+    stopShareLockPolling();
+    Object.keys(previewSides).forEach((key) => {
+      delete previewSides[key];
+    });
+
+    activeBriefKey = brief.brief_key;
+    activeBriefStatus = brief.status || "draft";
+    checkedDeliverables =
+      brief.checked_deliverables && typeof brief.checked_deliverables === "object"
+        ? { ...brief.checked_deliverables }
+        : {};
+    els.clientMessage.value = brief.client_message || "";
+    els.briefTitle.value = brief.project_title || "";
+    els.briefContent.value = brief.brief_draft || "";
+    els.refineInstruction.value = "";
+    shareSlug = brief.share_slug || null;
+    lockedShareData = brief.share_data || null;
+    if (brief.hourly_rate) {
+      els.hourlyRateInput.value = brief.hourly_rate;
+    }
+
+    renderExtraction(brief.extraction_payload || null);
+    renderForks(brief.fork_analysis || null);
+    applyWorkspaceLockReadOnlyState();
+    updateCharCounter();
+    updateShareButtonState();
+    renderManageClients();
+    saveDraft();
+    closeDrawer();
+
+    if (shareSlug && !(lockedShareData && lockedShareData.locked_at) && !isBriefDone()) {
+      startShareLockPolling();
+    }
+
+    if (isBriefDone()) {
+      setStatus(`Loaded "${brief.project_title}" (Done — read-only).`, "accent");
+    } else if (isClientLocked()) {
+      const hrs = formatHours(lockedShareData.locked_total_hours);
+      const cost = formatCurrency(lockedShareData.locked_total_cost);
+      setStatus(
+        `Loaded "${brief.project_title}" (Client Locked · ${hrs} · ${cost} — read-only).`,
+        "accent"
+      );
+    } else {
+      const meta = getBriefStatusMeta(brief.status);
+      setStatus(`Loaded "${brief.project_title}" (${meta.text}).`, "accent");
+    }
+  }
+
+  async function refreshWorkspaceBriefs() {
+    try {
+      if (els.drawerSyncLabel) {
+        els.drawerSyncLabel.textContent = "Syncing...";
+      }
+      const response = await fetch("/api/workspace/briefs");
+      if (!response.ok) return;
+      const data = await response.json();
+      if (Array.isArray(data.briefs)) {
+        workspaceBriefs = data.briefs;
+        if (activeBriefKey) {
+          const updated = workspaceBriefs.find((b) => b.brief_key === activeBriefKey);
+          if (updated) {
+            const prevStatus = activeBriefStatus;
+            activeBriefStatus = updated.status || activeBriefStatus;
+            const prevLockedAt = lockedShareData ? lockedShareData.locked_at : null;
+            if (updated.share_data) {
+              lockedShareData = updated.share_data;
+            }
+            if (
+              prevStatus !== activeBriefStatus ||
+              (!prevLockedAt && updated.share_data && updated.share_data.locked_at)
+            ) {
+              if (lastExtraction) renderExtraction(lastExtraction);
+              if (forkAnalysis) renderForks(forkAnalysis);
+              applyWorkspaceLockReadOnlyState();
+              updateShareButtonState();
+              saveDraft();
+            }
+          }
+        }
+        renderManageClients();
+      }
+    } catch {
+      // Ignore transient network errors when syncing drawer list.
+    } finally {
+      if (els.drawerSyncLabel) {
+        els.drawerSyncLabel.textContent = "Live status";
+      }
+    }
+  }
+
+  async function persistCurrentBriefToServer() {
+    if (isBriefImmutable()) return null;
+    const hasContent = Boolean(
+      lastExtraction || els.briefContent.value.trim() || els.clientMessage.value.trim()
+    );
+    if (!hasContent) return null;
+
+    try {
+      const response = await fetch("/api/workspace/briefs", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          brief_key: activeBriefKey,
+          project_title: els.briefTitle.value.trim() || "Client Project Brief",
+          client_message: els.clientMessage.value,
+          brief_draft: els.briefContent.value,
+          extraction_payload: lastExtraction,
+          fork_analysis: forkAnalysis,
+          hourly_rate: getHourlyRate(),
+          domain: (forkAnalysis && forkAnalysis.domain) || "digital_web",
+          share_slug: shareSlug,
+          checked_deliverables: checkedDeliverables,
+        }),
+      });
+      if (!response.ok) return null;
+      const data = await response.json();
+      if (data.brief && data.brief.brief_key) {
+        activeBriefKey = data.brief.brief_key;
+        activeBriefStatus = data.brief.status || activeBriefStatus;
+        updateActiveBriefStatusUI();
+        saveDraft();
+      }
+      if (Array.isArray(data.briefs)) {
+        workspaceBriefs = data.briefs;
+        renderManageClients();
+      }
+      return data.brief || null;
+    } catch {
+      // Ignore transient sync errors; localStorage still retains draft.
+      return null;
+    }
+  }
+
+  function scheduleServerSync() {
+    if (isBriefImmutable()) return;
+    if (!activeBriefKey && !lastExtraction && !els.briefContent.value.trim()) return;
+    if (persistTimer) clearTimeout(persistTimer);
+    persistTimer = setTimeout(() => {
+      persistTimer = null;
+      persistCurrentBriefToServer();
+    }, 650);
+  }
+
+  function openConfirmDoneModal() {
+    if (!els.confirmDoneModal || isBriefDone()) return;
+    confirmDoneOpen = true;
+    els.confirmDoneModal.hidden = false;
+    if (els.confirmDoneSubmitBtn) {
+      els.confirmDoneSubmitBtn.disabled = false;
+      els.confirmDoneSubmitBtn.textContent = "Yes, Mark as Done";
+    }
+    if (els.confirmDoneCancelBtn) {
+      els.confirmDoneCancelBtn.focus();
+    }
+  }
+
+  function closeConfirmDoneModal() {
+    if (!els.confirmDoneModal) return;
+    confirmDoneOpen = false;
+    els.confirmDoneModal.hidden = true;
+    if (els.markDoneBtn && !els.markDoneBtn.disabled) {
+      els.markDoneBtn.focus();
+    }
+  }
+
+  async function confirmMarkAsDone() {
+    if (isBriefDone()) {
+      closeConfirmDoneModal();
+      return;
+    }
+    if (els.confirmDoneSubmitBtn) {
+      els.confirmDoneSubmitBtn.disabled = true;
+      els.confirmDoneSubmitBtn.textContent = "Marking Done...";
+    }
+
+    try {
+      if (!activeBriefKey) {
+        await persistCurrentBriefToServer();
+      }
+      if (!activeBriefKey) {
+        throw new Error("Generate or enter a brief before marking it as Done.");
+      }
+
+      const response = await fetch(
+        `/api/workspace/briefs/${encodeURIComponent(activeBriefKey)}/complete`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+        }
+      );
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data.error || `Request failed (${response.status})`);
+      }
+
+      stopShareLockPolling();
+      activeBriefStatus = "done";
+      if (Array.isArray(data.briefs)) {
+        workspaceBriefs = data.briefs;
+      }
+      if (forkAnalysis) {
+        renderForks(forkAnalysis);
+      }
+      applyWorkspaceLockReadOnlyState();
+      updateShareButtonState();
+      renderManageClients();
+      saveDraft();
+      closeConfirmDoneModal();
+      const title = els.briefTitle.value.trim() || "Client Brief";
+      setStatus(`Marked "${title}" as Done.`, "accent");
+    } catch (err) {
+      closeConfirmDoneModal();
+      setStatus(`Unable to mark brief as done: ${err.message}`, "alert");
+    }
+  }
+
+  function openDrawer() {
+    if (!els.workspaceDrawer || !els.workspaceDrawerBackdrop) return;
+    if (drawerCloseTimer) {
+      clearTimeout(drawerCloseTimer);
+      drawerCloseTimer = null;
+    }
+    drawerOpen = true;
+    els.workspaceDrawerBackdrop.hidden = false;
+    requestAnimationFrame(() => {
+      if (els.workspaceDrawerBackdrop) {
+        els.workspaceDrawerBackdrop.classList.add("is-visible");
+      }
+      if (els.workspaceDrawer) {
+        els.workspaceDrawer.classList.add("is-open");
+      }
+    });
+    els.workspaceDrawer.setAttribute("aria-hidden", "false");
+    if (els.workspaceDrawerBtn) {
+      els.workspaceDrawerBtn.setAttribute("aria-expanded", "true");
+    }
+    renderManageClients();
+    refreshWorkspaceBriefs();
+    if (els.newClientBriefBtn) {
+      els.newClientBriefBtn.focus();
+    } else {
+      els.workspaceDrawer.focus();
+    }
+  }
+
+  function closeDrawer() {
+    if (!els.workspaceDrawer || !els.workspaceDrawerBackdrop) return;
+    drawerOpen = false;
+    els.workspaceDrawer.classList.remove("is-open");
+    els.workspaceDrawerBackdrop.classList.remove("is-visible");
+    els.workspaceDrawer.setAttribute("aria-hidden", "true");
+    if (els.workspaceDrawerBtn) {
+      els.workspaceDrawerBtn.setAttribute("aria-expanded", "false");
+      if (els.workspaceDrawer.contains(document.activeElement)) {
+        els.workspaceDrawerBtn.focus();
+      }
+    }
+    drawerCloseTimer = setTimeout(() => {
+      if (!drawerOpen && els.workspaceDrawerBackdrop) {
+        els.workspaceDrawerBackdrop.hidden = true;
+      }
+      drawerCloseTimer = null;
+    }, 240);
+  }
+
+  function initWorkspaceBriefs() {
+    if (els.demoBootstrapEl) {
+      try {
+        const bootstrap = JSON.parse(els.demoBootstrapEl.textContent || "{}");
+        if (bootstrap && Array.isArray(bootstrap.briefs)) {
+          workspaceBriefs = bootstrap.briefs;
+        }
+      } catch {
+        workspaceBriefs = [];
+      }
+    }
+    if (activeBriefKey) {
+      const matched = workspaceBriefs.find((b) => b.brief_key === activeBriefKey);
+      if (matched) {
+        activeBriefStatus = matched.status || activeBriefStatus;
+        if (matched.share_data) {
+          lockedShareData = matched.share_data;
+        }
+        if (lastExtraction) renderExtraction(lastExtraction);
+        if (forkAnalysis) renderForks(forkAnalysis);
+        applyWorkspaceLockReadOnlyState();
+        updateShareButtonState();
+      }
+    }
+    renderManageClients();
+    updateActiveBriefStatusUI();
+  }
+
+  if (els.workspaceDrawerBtn) {
+    els.workspaceDrawerBtn.addEventListener("click", () => {
+      if (drawerOpen) closeDrawer();
+      else openDrawer();
+    });
+  }
+  if (els.closeDrawerBtn) {
+    els.closeDrawerBtn.addEventListener("click", closeDrawer);
+  }
+  if (els.drawerCancelBtn) {
+    els.drawerCancelBtn.addEventListener("click", closeDrawer);
+  }
+  if (els.workspaceDrawerBackdrop) {
+    els.workspaceDrawerBackdrop.addEventListener("click", closeDrawer);
+  }
+  if (els.newClientBriefBtn) {
+    els.newClientBriefBtn.addEventListener("click", () => {
+      resetWorkspaceForNewBrief(
+        "Ready for a new client brief. All previous briefs remain saved in Workspace."
+      );
+      closeDrawer();
+      if (els.clientMessage) els.clientMessage.focus();
+    });
+  }
+  if (els.markDoneBtn) {
+    els.markDoneBtn.addEventListener("click", openConfirmDoneModal);
+  }
+  if (els.confirmDoneCancelBtn) {
+    els.confirmDoneCancelBtn.addEventListener("click", closeConfirmDoneModal);
+  }
+  if (els.confirmDoneSubmitBtn) {
+    els.confirmDoneSubmitBtn.addEventListener("click", confirmMarkAsDone);
+  }
+  if (els.confirmDoneModal) {
+    els.confirmDoneModal.addEventListener("click", (event) => {
+      if (event.target === els.confirmDoneModal) {
+        closeConfirmDoneModal();
+      }
+    });
+  }
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      if (confirmDoneOpen) {
+        closeConfirmDoneModal();
+      } else if (drawerOpen) {
+        closeDrawer();
+      }
+    }
   });
 
   async function handleSignOut() {
@@ -1281,13 +1855,19 @@
   els.clientMessage.addEventListener("input", () => {
     updateCharCounter();
     saveDraft();
+    scheduleServerSync();
   });
-  els.briefTitle.addEventListener("input", saveDraft);
+  els.briefTitle.addEventListener("input", () => {
+    saveDraft();
+    scheduleServerSync();
+  });
   els.briefContent.addEventListener("input", () => {
     updateShareButtonState();
     saveDraft();
+    scheduleServerSync();
   });
 
   loadDraft();
+  initWorkspaceBriefs();
   updateCharCounter();
 })();

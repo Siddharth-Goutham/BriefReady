@@ -162,6 +162,73 @@ def create_app(
     def get_demo_workspace():
         return jsonify(_get_demo_bootstrap())
 
+    @app.get("/api/workspace/briefs")
+    def list_workspace_briefs():
+        token = session.get("workspace_token")
+        if not token:
+            return jsonify({"error": "Authentication required."}), 401
+        return jsonify({"briefs": demo_store.list_workspace_briefs(token)})
+
+    @app.post("/api/workspace/briefs")
+    def save_workspace_brief():
+        token = session.get("workspace_token")
+        if not token:
+            return jsonify({"error": "Authentication required."}), 401
+        payload = request.get_json(silent=True) or {}
+        raw_rate = payload.get("hourly_rate", DEFAULT_HOURLY_RATE)
+        try:
+            hourly_rate = float(raw_rate)
+            if hourly_rate <= 0:
+                hourly_rate = DEFAULT_HOURLY_RATE
+        except (TypeError, ValueError):
+            hourly_rate = DEFAULT_HOURLY_RATE
+
+        saved = demo_store.upsert_brief(
+            token,
+            brief_key=payload.get("brief_key"),
+            project_title=payload.get("project_title") or "Client Project Brief",
+            client_message=payload.get("client_message") or "",
+            brief_draft=payload.get("brief_draft") or "",
+            extraction_payload=payload.get("extraction_payload"),
+            fork_analysis=payload.get("fork_analysis"),
+            hourly_rate=hourly_rate,
+            domain=payload.get("domain") or "digital_web",
+            share_slug=payload.get("share_slug"),
+            checked_deliverables=payload.get("checked_deliverables"),
+        )
+        return jsonify(
+            {
+                "brief": saved,
+                "briefs": demo_store.list_workspace_briefs(token),
+            }
+        )
+
+    @app.get("/api/workspace/briefs/<brief_key>")
+    def get_workspace_brief(brief_key: str):
+        token = session.get("workspace_token")
+        if not token:
+            return jsonify({"error": "Authentication required."}), 401
+        record = demo_store.get_brief(token, brief_key)
+        if record is None:
+            return jsonify({"error": "Brief not found."}), 404
+        return jsonify({"brief": record})
+
+    @app.post("/api/workspace/briefs/<brief_key>/complete")
+    @app.post("/api/briefs/<brief_key>/complete")
+    def complete_workspace_brief(brief_key: str):
+        token = session.get("workspace_token")
+        if not token:
+            return jsonify({"error": "Authentication required."}), 401
+        updated = demo_store.mark_brief_done(token, brief_key)
+        if updated is None:
+            return jsonify({"error": "Brief not found."}), 404
+        return jsonify(
+            {
+                "brief": updated,
+                "briefs": demo_store.list_workspace_briefs(token),
+            }
+        )
+
     @app.get("/health")
     def health():
         return jsonify(
@@ -439,15 +506,29 @@ def create_app(
             brief_draft=brief_draft,
             slug=existing_slug,
         )
+        linked_brief = None
+        token = session.get("workspace_token")
+        if token:
+            linked_brief = demo_store.attach_share_slug(
+                token,
+                (payload.get("brief_key") or "").strip() or None,
+                record.slug,
+                project_title=project_title,
+                summary_text=summary_text,
+                brief_draft=brief_draft,
+                hourly_rate=hourly_rate,
+                domain=domain,
+            )
         share_path = url_for("client_share_page", slug=record.slug)
         share_url = url_for("client_share_page", slug=record.slug, _external=True)
-        return jsonify(
-            {
-                **record.to_dict(),
-                "share_path": share_path,
-                "share_url": share_url,
-            }
-        )
+        resp_body = {
+            **record.to_dict(),
+            "share_path": share_path,
+            "share_url": share_url,
+        }
+        if linked_brief is not None:
+            resp_body["brief"] = linked_brief
+        return jsonify(resp_body)
 
     @app.get("/api/share/<slug>")
     def get_share_status(slug: str):
@@ -473,6 +554,7 @@ def create_app(
 
         if updated is None:
             return jsonify({"error": "Shared brief not found."}), 404
+        demo_store.mark_share_locked(slug)
         return jsonify(updated.to_dict())
 
     @app.get("/share/<slug>")
