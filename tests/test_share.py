@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 
 from app import create_app
+from services.demo_store import DEMO_ACCOUNT
 from services.llm_provider import LLMProvider, ProviderEndpoint
 
 
@@ -107,6 +108,7 @@ class TestShareLinksAndClientTapFlow(unittest.TestCase):
         self.tmpdir.cleanup()
 
     def test_freelancer_ui_includes_share_button_and_previews_script(self):
+        self.client.post("/api/auth/login", json=DEMO_ACCOUNT)
         html = self.client.get("/").get_data(as_text=True)
         self.assertIn("share-client-link-btn", html)
         self.assertIn("Share Client Link", html)

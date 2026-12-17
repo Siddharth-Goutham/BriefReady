@@ -3,12 +3,13 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from flask import Flask, jsonify, render_template, request, url_for
+from flask import Flask, jsonify, redirect, render_template, request, session, url_for
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from config import Config
 from services.builder_agents import BuilderAgentError, ParallelBuilderGraph
 from services.decision_slots import DEFAULT_HOURLY_RATE
+from services.demo_store import DEMO_ACCOUNT, DEMO_WORKSPACE_TOKEN, DemoStore
 from services.extractor import ExtractorError, QuoteLockedExtractor
 from services.fork_engine import ForkEngine
 from services.input_guard import InputGuard, InputGuardError
@@ -58,6 +59,7 @@ def create_app(
     )
     share_store = ShareStore(db_path=db_path)
     scope_cache = ScopeCacheStore(db_path=db_path)
+    demo_store = DemoStore(db_path=db_path, share_store=share_store)
 
     app.extensions["llm_provider"] = provider
     app.extensions["input_guard"] = input_guard
@@ -67,16 +69,98 @@ def create_app(
     app.extensions["fork_engine"] = fork_engine
     app.extensions["share_store"] = share_store
     app.extensions["scope_cache"] = scope_cache
+    app.extensions["demo_store"] = demo_store
+
+    def _get_demo_bootstrap() -> dict:
+        token = session.get("workspace_token")
+        if token == DEMO_WORKSPACE_TOKEN:
+            briefs = demo_store.list_workspace_briefs(token)
+            if not briefs:
+                briefs = demo_store.seed_demo_workspace(token)
+            return {
+                "active": True,
+                "workspace_token": token,
+                "user_email": session.get("demo_user_email") or DEMO_ACCOUNT["email"],
+                "briefs": briefs,
+            }
+        return {
+            "active": False,
+            "workspace_token": None,
+            "user_email": None,
+            "briefs": [],
+        }
 
     @app.get("/")
     def workspace():
+        if session.get("workspace_token") != DEMO_WORKSPACE_TOKEN:
+            return redirect(url_for("login_page"))
         return render_template(
             "index.html",
             app_name=app.config["APP_NAME"],
             app_subtitle=app.config["APP_SUBTITLE"],
             max_chars=input_guard.max_chars,
             llm_status=Config.llm_status(),
+            user_email=session.get("demo_user_email") or DEMO_ACCOUNT["email"],
+            demo_bootstrap=_get_demo_bootstrap(),
         )
+
+    @app.get("/login")
+    def login_page():
+        if session.get("workspace_token") == DEMO_WORKSPACE_TOKEN:
+            return redirect(url_for("workspace"))
+        return render_template(
+            "login.html",
+            app_name=app.config["APP_NAME"],
+            app_subtitle=app.config["APP_SUBTITLE"],
+            demo_account=DEMO_ACCOUNT,
+        )
+
+    @app.post("/api/auth/login")
+    def auth_login():
+        payload = request.get_json(silent=True) or {}
+        if not payload and request.form:
+            payload = request.form.to_dict()
+
+        email = (payload.get("email") or "").strip()
+        password = str(payload.get("password") or "")
+        if not email or not password:
+            return jsonify({"error": "Please enter both email and password."}), 400
+
+        if (
+            email.lower() != DEMO_ACCOUNT["email"].lower()
+            or password != DEMO_ACCOUNT["password"]
+        ):
+            return jsonify(
+                {"error": "Invalid email or password. Use the demo credentials below to sign in."}
+            ), 401
+
+        session["workspace_token"] = DEMO_WORKSPACE_TOKEN
+        session["demo_user_email"] = DEMO_ACCOUNT["email"]
+        briefs = demo_store.seed_demo_workspace(DEMO_WORKSPACE_TOKEN)
+        return jsonify(
+            {
+                "authenticated": True,
+                "email": DEMO_ACCOUNT["email"],
+                "workspace_token": DEMO_WORKSPACE_TOKEN,
+                "redirect_url": url_for("workspace"),
+                "briefs": briefs,
+            }
+        )
+
+    @app.post("/api/auth/logout")
+    def auth_logout():
+        session.pop("workspace_token", None)
+        session.pop("demo_user_email", None)
+        return jsonify(
+            {
+                "authenticated": False,
+                "redirect_url": url_for("login_page"),
+            }
+        )
+
+    @app.get("/api/demo/workspace")
+    def get_demo_workspace():
+        return jsonify(_get_demo_bootstrap())
 
     @app.get("/health")
     def health():

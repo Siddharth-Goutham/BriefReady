@@ -1,0 +1,90 @@
+{% extends "base.html" %}
+
+{% block title %}Sign In — {{ app_name }}{% endblock %}
+
+{% block content %}
+<div class="login-shell" id="login-shell">
+  <header class="login-brand-header">
+    <div class="brand-lockup">
+      <img
+        src="{{ url_for('static', filename='img/briefready-logo.svg') }}"
+        alt="{{ app_name }} logo"
+        class="brand-logo"
+        width="32"
+        height="32"
+      />
+      <h1 class="brand-title">{{ app_name }}</h1>
+    </div>
+    <p class="brand-subtitle">Client Scoping Workspace</p>
+  </header>
+
+  <main class="login-stack">
+    <section class="card login-card" aria-label="Sign In">
+      <div class="login-card-head">
+        <h2 class="card-title">Sign In</h2>
+        <p class="card-description">
+          Enter your workspace credentials to access client briefs and scope forks.
+        </p>
+      </div>
+
+      <form id="login-form" class="login-form" novalidate>
+        <label class="field-group" for="login-email">
+          <span class="field-label">Email</span>
+          <input
+            type="email"
+            id="login-email"
+            name="email"
+            class="input"
+            autocomplete="email"
+            placeholder="demo@briefready.in"
+            required
+          />
+        </label>
+
+        <label class="field-group" for="login-password">
+          <span class="field-label">Password</span>
+          <input
+            type="password"
+            id="login-password"
+            name="password"
+            class="input"
+            autocomplete="current-password"
+            placeholder="Enter your password"
+            required
+          />
+        </label>
+
+        <div id="login-error" class="status-banner is-alert" role="alert" hidden></div>
+
+        <button type="submit" id="login-submit-btn" class="btn btn-primary login-submit-btn">
+          <span class="login-spinner" aria-hidden="true"></span>
+          <span id="login-btn-label">Sign In</span>
+        </button>
+      </form>
+    </section>
+
+    <section class="demo-card" aria-label="Demo Account Credentials">
+      <div class="demo-card-head">
+        <span class="step-tag">Demo Account</span>
+        <button type="button" id="autofill-demo-btn" class="btn btn-subtle btn-compact">
+          Auto-fill Demo Credentials
+        </button>
+      </div>
+      <div class="demo-card-creds">
+        <div class="demo-cred-row">
+          <span class="demo-cred-key">Email</span>
+          <code class="demo-cred-code">{{ demo_account.email }}</code>
+        </div>
+        <div class="demo-cred-row">
+          <span class="demo-cred-key">Password</span>
+          <code class="demo-cred-code">{{ demo_account.password }}</code>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/login.js') }}" defer></script>
+{% endblock %}

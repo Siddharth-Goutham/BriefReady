@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from pydantic import ValidationError
 
 from app import create_app
+from services.demo_store import DEMO_ACCOUNT
 from services.builder_agents import BuilderRunResult, ParallelBuilderGraph
 from services.decision_slots import (
     EFFORT_TABLE,
@@ -231,6 +232,7 @@ class TestForksEndpointAndUI(unittest.TestCase):
         )
         app = create_app({"TESTING": True}, llm_provider=provider)
         client = app.test_client()
+        client.post("/api/auth/login", json=DEMO_ACCOUNT)
 
         html = client.get("/").get_data(as_text=True)
         self.assertIn('data-tab="forks"', html)
@@ -298,6 +300,7 @@ class TestForksEndpointAndUI(unittest.TestCase):
         )
         app = create_app({"TESTING": True}, llm_provider=provider)
         client = app.test_client()
+        client.post("/api/auth/login", json=DEMO_ACCOUNT)
 
         html = client.get("/").get_data(as_text=True)
         self.assertIn("₹/hr", html)

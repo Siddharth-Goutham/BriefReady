@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from app import create_app
+from services.demo_store import DEMO_ACCOUNT
 from services.llm_provider import LLMProvider, LLMProviderError, ProviderEndpoint
 
 
@@ -126,7 +127,14 @@ class TestFlaskApp(unittest.TestCase):
         self.assertIn("providers", data)
         self.assertNotIn("secret", resp.get_data(as_text=True))
 
-    def test_workspace_loads_without_login_wall(self):
+    def test_workspace_redirects_to_login_when_unauthenticated_and_loads_after_signin(self):
+        unauth_resp = self.client.get("/")
+        self.assertEqual(unauth_resp.status_code, 302)
+        self.assertTrue(unauth_resp.headers["Location"].endswith("/login"))
+
+        login_resp = self.client.post("/api/auth/login", json=DEMO_ACCOUNT)
+        self.assertEqual(login_resp.status_code, 200)
+
         resp = self.client.get("/")
         self.assertEqual(resp.status_code, 200)
         html = resp.get_data(as_text=True)
@@ -139,12 +147,14 @@ class TestFlaskApp(unittest.TestCase):
         self.assertIn("briefready-logo.svg", html)
         self.assertIn('rel="icon"', html)
         self.assertIn('class="brand-lockup"', html)
+        self.assertIn('id="sign-out-btn"', html)
         self.assertIn('id="share-client-link-btn" class="btn btn-secondary btn-compact" disabled', html)
         self.assertIn('id="copy-brief-btn" class="btn btn-subtle btn-compact" disabled', html)
         self.assertIn(
             '<div id="source-highlighted-text" class="source-highlighted-text is-empty">Generate a brief',
             html,
         )
+        self.assertNotIn("demo-account-bar", html)
         self.assertNotIn("health-btn", html)
         self.assertNotIn("API: Checking", html)
 

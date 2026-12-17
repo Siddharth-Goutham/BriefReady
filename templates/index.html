@@ -16,6 +16,14 @@
       </div>
       <span class="brand-subtitle">Client Scoping Workspace</span>
     </div>
+    <div class="topbar-meta">
+      {% if user_email %}
+      <span class="mono-tag topbar-user-tag">{{ user_email }}</span>
+      {% endif %}
+      <button type="button" id="sign-out-btn" class="btn btn-subtle btn-compact">
+        Sign Out
+      </button>
+    </div>
   </header>
 
   <main class="workspace">
@@ -237,5 +245,7 @@
       </div>
     </section>
   </main>
+
+  <script id="demo-bootstrap-data" type="application/json">{{ demo_bootstrap | tojson }}</script>
 </div>
 {% endblock %}

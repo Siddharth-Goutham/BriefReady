@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from pydantic import ValidationError
 
 from app import create_app
+from services.demo_store import DEMO_ACCOUNT
 from services.input_guard import InputGuard, InputGuardError
 from services.llm_provider import LLMProvider, ProviderEndpoint
 from services.quote_gate import QuoteGate
@@ -322,6 +323,7 @@ class TestExtractionEndpoints(unittest.TestCase):
         )
         app = create_app({"TESTING": True}, llm_provider=provider)
         client = app.test_client()
+        client.post("/api/auth/login", json=DEMO_ACCOUNT)
 
         html = client.get("/").get_data(as_text=True)
         self.assertIn('id="brief-title"', html)
@@ -468,6 +470,7 @@ class TestExtractionEndpoints(unittest.TestCase):
         )
         app = create_app({"TESTING": True}, llm_provider=provider)
         client = app.test_client()
+        client.post("/api/auth/login", json=DEMO_ACCOUNT)
 
         html = client.get("/").get_data(as_text=True)
         self.assertIn("load-bakery-sample-btn", html)

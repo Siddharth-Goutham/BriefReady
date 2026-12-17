@@ -1,0 +1,783 @@
+from __future__ import annotations
+
+import json
+from contextlib import contextmanager
+from dataclasses import dataclass
+from typing import Any, Callable
+
+from services.db_adapter import DatabaseBackend
+from services.share_store import ShareStore, _utc_and_ist_timestamp
+
+DEMO_WORKSPACE_TOKEN = "demo-workspace-briefready"
+DEMO_ACCOUNT = {
+    "email": "demo@briefready.in",
+    "password": "DemoUser123",
+}
+
+DEMO_SENT_SLUG = "demo-mehta-ca-website"
+DEMO_LOCKED_SLUG = "demo-aarav-birthday-cake"
+
+
+def _build_demo_seed_specs() -> list[dict[str, Any]]:
+    """Return 3 realistic, quote-verified sample briefs (Draft, Sent to Client, Client Locked)."""
+    dental_msg = (
+        "Hi! We are opening a second branch of SmileCraft Dental in Koramangala, Bengaluru and need a clean 4-page clinic website live in 3 weeks.\n"
+        "Must-haves: doctor profiles, treatment list, mobile-friendly layout, and a simple callback request form for IST clinic hours (10 AM - 7 PM IST).\n"
+        "Maybe add online slot booking or WhatsApp reminders later if budget stays under ₹35,000.\n"
+        "Reach me at [EMAIL_MASKED] or [PHONE_MASKED]."
+    )
+    dental_confirmed = [
+        {
+            "topic": "Website Scope",
+            "summary": "Clean 4-page clinic website for SmileCraft Dental (Koramangala branch).",
+            "quote": "4-page clinic website",
+            "quote_verified": True,
+            "is_deliverable": True,
+        },
+        {
+            "topic": "Core Pages & UX",
+            "summary": "Doctor profiles, treatment list, and mobile-friendly layout.",
+            "quote": "doctor profiles, treatment list, mobile-friendly layout",
+            "quote_verified": True,
+            "is_deliverable": True,
+        },
+        {
+            "topic": "Callback Form",
+            "summary": "Simple callback request form aligned to clinic hours (10 AM - 7 PM IST).",
+            "quote": "simple callback request form for IST clinic hours (10 AM - 7 PM IST)",
+            "quote_verified": True,
+            "is_deliverable": True,
+        },
+        {
+            "topic": "Launch Timeline",
+            "summary": "Go-live target within 3 weeks.",
+            "quote": "3 weeks",
+            "quote_verified": True,
+            "is_deliverable": False,
+        },
+    ]
+    dental_unclear = [
+        {
+            "topic": "Scheduling Upgrade",
+            "summary": "Client unsure whether to include live online slot booking or WhatsApp reminders in Phase 1.",
+            "question": "Should Phase 1 use the IST callback form only, or include live slot booking and WhatsApp reminders?",
+            "quote": "Maybe add online slot booking or WhatsApp reminders later",
+            "quote_verified": True,
+        },
+        {
+            "topic": "Budget Ceiling",
+            "summary": "₹35,000 budget target mentioned conditionally for Phase 1 scope.",
+            "question": "Is ₹35,000 a firm ceiling for Phase 1, or flexible if live slot booking is added?",
+            "quote": "if budget stays under ₹35,000",
+            "quote_verified": True,
+        },
+    ]
+    dental_missing = [
+        {
+            "topic": "Domain & Hosting",
+            "summary": "No details on existing domain registrar or hosting access.",
+            "question": "Do you already have a domain and hosting account, or should we set up managed hosting?",
+            "quote": None,
+            "quote_verified": False,
+            "downgraded_from": None,
+        },
+        {
+            "topic": "Doctor Bios & Photos",
+            "summary": "Unclear whether doctor bios, treatment copy, and clinic photos are ready.",
+            "question": "Will your team provide final doctor bios and clinic photos before week 2?",
+            "quote": None,
+            "quote_verified": False,
+            "downgraded_from": None,
+        },
+    ]
+    dental_draft = (
+        "PROJECT BRIEF: Koramangala Dental Clinic Website\n\n"
+        "CONFIRMED SCOPE\n"
+        "• Website Scope: Clean 4-page clinic website for SmileCraft Dental (Koramangala).\n"
+        "• Core Pages & UX: Doctor profiles, treatment list, mobile-friendly layout.\n"
+        "• Callback Form: Simple callback request form for IST clinic hours (10 AM - 7 PM IST).\n"
+        "• Launch Timeline: 3 weeks.\n\n"
+        "TO BE CONFIRMED\n"
+        "• Scheduling Upgrade: Confirm callback form vs. live slot booking (target budget ₹35,000).\n"
+        "• Domain & Hosting: Confirm registrar access or managed setup.\n"
+        "• Doctor Bios & Photos: Confirm content delivery schedule."
+    )
+    dental_forks = {
+        "domain": "digital_web",
+        "hourly_rate": 1000.0,
+        "forks": [
+            {
+                "rank": 1,
+                "slot": "booking_scheduling",
+                "slot_label": "Booking & Scheduling",
+                "decision_question": "Should Phase 1 use a callback request form or live appointment slot booking?",
+                "matched_source": "unclear",
+                "matched_topic": "Scheduling Upgrade",
+                "option_a": {
+                    "option": "request_callback",
+                    "label": "Preferred IST callback slot",
+                    "hours": 3.0,
+                    "cost": 3000.0,
+                    "builders": ["lean", "typical"],
+                },
+                "option_b": {
+                    "option": "live_calendar",
+                    "label": "Live calendar & slot booking",
+                    "hours": 12.0,
+                    "cost": 12000.0,
+                    "builders": ["thorough"],
+                },
+                "hours_swing": 9.0,
+                "cost_swing": 9000.0,
+                "included": True,
+            },
+            {
+                "rank": 2,
+                "slot": "content_owner",
+                "slot_label": "Content Ownership",
+                "decision_question": "Who prepares doctor bios and treatment descriptions?",
+                "matched_source": "missing",
+                "matched_topic": "Doctor Bios & Photos",
+                "option_a": {
+                    "option": "client_supplied",
+                    "label": "Client supplies final copy",
+                    "hours": 1.0,
+                    "cost": 1000.0,
+                    "builders": ["lean"],
+                },
+                "option_b": {
+                    "option": "collaborative_polish",
+                    "label": "Client draft + light editing",
+                    "hours": 6.0,
+                    "cost": 6000.0,
+                    "builders": ["typical", "thorough"],
+                },
+                "hours_swing": 5.0,
+                "cost_swing": 5000.0,
+                "included": True,
+            },
+            {
+                "rank": 3,
+                "slot": "hosting_domain",
+                "slot_label": "Hosting & Domain",
+                "decision_question": "Will your team manage hosting or should we handle SSL, DNS, and deployment?",
+                "matched_source": "missing",
+                "matched_topic": "Domain & Hosting",
+                "option_a": {
+                    "option": "client_managed",
+                    "label": "Client-managed domain & host",
+                    "hours": 1.0,
+                    "cost": 1000.0,
+                    "builders": ["lean"],
+                },
+                "option_b": {
+                    "option": "managed_setup",
+                    "label": "Managed hosting, SSL & DNS setup",
+                    "hours": 4.0,
+                    "cost": 4000.0,
+                    "builders": ["typical", "thorough"],
+                },
+                "hours_swing": 3.0,
+                "cost_swing": 3000.0,
+                "included": True,
+            },
+        ],
+        "unstated_consensus_missing": [],
+        "remaining_unresolved_items": [],
+        "filtered_noise_slots": [],
+        "fallback_mode": "none",
+    }
+
+    ca_msg = (
+        "Namaste! Quick brief before our call tomorrow at 11:00 AM IST:\n"
+        "We need to refresh our Bengaluru CA firm's website (Mehta & Kulkarni Associates) before the March GST season (target: 4 weeks).\n"
+        "Must-haves: clean homepage, 3 service pages, a simple consultation enquiry form, and mobile readability.\n"
+        "Nice-to-have later: client document portal login and tax updates blog (skip for Phase 1 if budget gets tight around ₹40,000).\n"
+        "You can reach me at [EMAIL_MASKED] or [PHONE_MASKED]."
+    )
+    ca_confirmed = [
+        {
+            "topic": "Core Pages",
+            "summary": "Clean homepage and 3 service pages for Mehta & Kulkarni Associates.",
+            "quote": "clean homepage, 3 service pages",
+            "quote_verified": True,
+            "is_deliverable": True,
+        },
+        {
+            "topic": "Lead Capture",
+            "summary": "Simple consultation enquiry form with mobile readability.",
+            "quote": "simple consultation enquiry form, and mobile readability",
+            "quote_verified": True,
+            "is_deliverable": True,
+        },
+        {
+            "topic": "Delivery Target",
+            "summary": "Launch before March GST season in 4 weeks.",
+            "quote": "target: 4 weeks",
+            "quote_verified": True,
+            "is_deliverable": False,
+        },
+    ]
+    ca_unclear = [
+        {
+            "topic": "Client Document Portal",
+            "summary": "Marked nice-to-have later if Phase 1 budget tightens around ₹40,000.",
+            "question": "Should Phase 1 skip the client document portal login, or include a lightweight guest link?",
+            "quote": "client document portal login and tax updates blog (skip for Phase 1 if budget gets tight around ₹40,000)",
+            "quote_verified": True,
+        },
+    ]
+    ca_missing = [
+        {
+            "topic": "Service Page Copy",
+            "summary": "Unclear who writes the GST/ITR service descriptions.",
+            "question": "Will your partners share draft copy for the 3 service pages, or should we polish it?",
+            "quote": None,
+            "quote_verified": False,
+            "downgraded_from": None,
+        },
+    ]
+    ca_draft = (
+        "PROJECT BRIEF: Mehta & Kulkarni CA Firm Website\n\n"
+        "CONFIRMED SCOPE\n"
+        "• Core Pages: Clean homepage + 3 service pages.\n"
+        "• Lead Capture: Simple consultation enquiry form with mobile readability.\n"
+        "• Delivery Target: 4 weeks before March GST season.\n\n"
+        "OPEN DECISIONS SENT TO CLIENT\n"
+        "• User Accounts: No login vs. lightweight guest confirmation link.\n"
+        "• Admin & Editing: Developer-managed updates vs. simple CMS for tax updates.\n"
+        "• Content Ownership: Partner-supplied copy vs. collaborative polish."
+    )
+    ca_forks = {
+        "domain": "digital_web",
+        "hourly_rate": 1000.0,
+        "forks": [
+            {
+                "rank": 1,
+                "slot": "user_accounts",
+                "slot_label": "User Accounts",
+                "decision_question": "Keep Phase 1 public without logins, or add a guest document confirmation link?",
+                "matched_source": "unclear",
+                "matched_topic": "Client Document Portal",
+                "option_a": {
+                    "option": "none",
+                    "label": "No user accounts",
+                    "hours": 0.0,
+                    "cost": 0.0,
+                    "builders": ["lean", "typical"],
+                },
+                "option_b": {
+                    "option": "guest_checkout",
+                    "label": "Guest confirmation link",
+                    "hours": 5.0,
+                    "cost": 5000.0,
+                    "builders": ["thorough"],
+                },
+                "hours_swing": 5.0,
+                "cost_swing": 5000.0,
+                "included": True,
+            },
+            {
+                "rank": 2,
+                "slot": "admin_editing",
+                "slot_label": "Admin & Editing",
+                "decision_question": "Do you need a self-serve CMS for tax updates, or developer-managed edits?",
+                "matched_source": "unclear",
+                "matched_topic": "Client Document Portal",
+                "option_a": {
+                    "option": "static_code",
+                    "label": "Developer-managed updates",
+                    "hours": 2.0,
+                    "cost": 2000.0,
+                    "builders": ["lean"],
+                },
+                "option_b": {
+                    "option": "basic_cms",
+                    "label": "Simple CMS / page editor",
+                    "hours": 8.0,
+                    "cost": 8000.0,
+                    "builders": ["typical", "thorough"],
+                },
+                "hours_swing": 6.0,
+                "cost_swing": 6000.0,
+                "included": True,
+            },
+            {
+                "rank": 3,
+                "slot": "content_owner",
+                "slot_label": "Content Ownership",
+                "decision_question": "Will partners provide final GST/ITR text, or do you want editorial polish?",
+                "matched_source": "missing",
+                "matched_topic": "Service Page Copy",
+                "option_a": {
+                    "option": "client_supplied",
+                    "label": "Client supplies final copy",
+                    "hours": 1.0,
+                    "cost": 1000.0,
+                    "builders": ["lean"],
+                },
+                "option_b": {
+                    "option": "collaborative_polish",
+                    "label": "Client draft + light editing",
+                    "hours": 6.0,
+                    "cost": 6000.0,
+                    "builders": ["typical", "thorough"],
+                },
+                "hours_swing": 5.0,
+                "cost_swing": 5000.0,
+                "included": True,
+            },
+        ],
+        "unstated_consensus_missing": [],
+        "remaining_unresolved_items": [],
+        "filtered_noise_slots": [],
+        "fallback_mode": "none",
+    }
+
+    cake_msg = (
+        "Hi! Need a custom 2 kg two-tier birthday cake for next Saturday at 6:00 PM IST—vanilla sponge with mango filling and light buttercream.\n"
+        "Feeds around 25 guests, maybe 30 if cousins join from Pune. Can you pipe 'Happy 30th Aarav' on top in dark teal?\n"
+        "Not sure yet about 12 matching cupcakes or an eggless 500g option for grandparents, still checking with family.\n"
+        "WhatsApp me at [PHONE_MASKED] or email [EMAIL_MASKED] to confirm UPI advance and pickup/delivery!"
+    )
+    cake_confirmed = [
+        {
+            "topic": "Cake Base & Weight",
+            "summary": "2 kg two-tier vanilla sponge cake with mango filling and light buttercream.",
+            "quote": "2 kg two-tier birthday cake for next Saturday at 6:00 PM IST—vanilla sponge with mango filling and light buttercream",
+            "quote_verified": True,
+            "is_deliverable": True,
+        },
+        {
+            "topic": "Cake Inscription",
+            "summary": "Piped dark teal inscription: 'Happy 30th Aarav'.",
+            "quote": "pipe 'Happy 30th Aarav' on top in dark teal",
+            "quote_verified": True,
+            "is_deliverable": True,
+        },
+    ]
+    cake_unclear = [
+        {
+            "topic": "Cupcakes & Eggless Batch",
+            "summary": "Client checking with family about 12 matching cupcakes and an eggless 500g option.",
+            "question": "Should we include the 12 matching cupcakes and 500g eggless batch in the order?",
+            "quote": "Not sure yet about 12 matching cupcakes or an eggless 500g option for grandparents",
+            "quote_verified": True,
+        },
+    ]
+    cake_missing = [
+        {
+            "topic": "Pickup vs. Delivery",
+            "summary": "Fulfillment mode (bakery counter pickup vs. delivery) not yet chosen.",
+            "question": "Would you prefer bakery counter pickup or chilled courier delivery before 6:00 PM IST?",
+            "quote": None,
+            "quote_verified": False,
+            "downgraded_from": None,
+        },
+    ]
+    cake_draft = (
+        "PROJECT BRIEF: Aarav 30th Birthday Cake Order\n\n"
+        "CONFIRMED SCOPE\n"
+        "• Cake Base & Weight: 2 kg two-tier vanilla sponge with mango filling and light buttercream.\n"
+        "• Cake Inscription: Pipe 'Happy 30th Aarav' in dark teal.\n\n"
+        "CLIENT-LOCKED CHOICES\n"
+        "• Dietary & Add-On Options: Cupcakes + eggless 500g add-on batch (4.5h / ₹4,500).\n"
+        "• Order & Payment Flow: WhatsApp + 50% UPI advance (1h / ₹1,000).\n"
+        "• Pickup & Delivery (IST): Bakery counter pickup at 5:30 PM IST (0h / ₹0)."
+    )
+    cake_forks = {
+        "domain": "product_order",
+        "hourly_rate": 1000.0,
+        "forks": [
+            {
+                "rank": 1,
+                "slot": "admin_editing",
+                "slot_label": "Dietary & Add-On Options",
+                "decision_question": "Do you want the standard 2 kg cake only, or add 12 cupcakes + 500g eggless batch?",
+                "matched_source": "unclear",
+                "matched_topic": "Cupcakes & Eggless Batch",
+                "option_a": {
+                    "option": "static_code",
+                    "label": "Standard 2 kg cake only",
+                    "hours": 0.5,
+                    "cost": 500.0,
+                    "builders": ["lean"],
+                },
+                "option_b": {
+                    "option": "custom_dashboard",
+                    "label": "Add 12 cupcakes + eggless 500g batch",
+                    "hours": 4.5,
+                    "cost": 4500.0,
+                    "builders": ["thorough"],
+                },
+                "hours_swing": 4.0,
+                "cost_swing": 4000.0,
+                "included": True,
+            },
+            {
+                "rank": 2,
+                "slot": "ordering_payment",
+                "slot_label": "Order & Payment Flow",
+                "decision_question": "Confirm via WhatsApp + 50% UPI advance or full online checkout?",
+                "matched_source": "missing",
+                "matched_topic": "UPI Advance",
+                "option_a": {
+                    "option": "enquiry_form",
+                    "label": "WhatsApp + 50% UPI advance",
+                    "hours": 1.0,
+                    "cost": 1000.0,
+                    "builders": ["lean", "typical"],
+                },
+                "option_b": {
+                    "option": "full_checkout",
+                    "label": "Full online checkout & UPI/card",
+                    "hours": 4.0,
+                    "cost": 4000.0,
+                    "builders": ["thorough"],
+                },
+                "hours_swing": 3.0,
+                "cost_swing": 3000.0,
+                "included": True,
+            },
+            {
+                "rank": 3,
+                "slot": "booking_scheduling",
+                "slot_label": "Pickup & Delivery (IST)",
+                "decision_question": "Pick up at the bakery counter or book a chilled delivery van?",
+                "matched_source": "missing",
+                "matched_topic": "Pickup vs. Delivery",
+                "option_a": {
+                    "option": "none",
+                    "label": "Bakery counter pickup only",
+                    "hours": 0.0,
+                    "cost": 0.0,
+                    "builders": ["lean"],
+                },
+                "option_b": {
+                    "option": "live_calendar",
+                    "label": "Chilled van delivery & venue setup",
+                    "hours": 3.0,
+                    "cost": 3000.0,
+                    "builders": ["thorough"],
+                },
+                "hours_swing": 3.0,
+                "cost_swing": 3000.0,
+                "included": True,
+            },
+        ],
+        "unstated_consensus_missing": [],
+        "remaining_unresolved_items": [],
+        "filtered_noise_slots": [],
+        "fallback_mode": "none",
+    }
+
+    def _make_extraction_payload(
+        title: str,
+        msg: str,
+        draft: str,
+        confirmed: list[dict[str, Any]],
+        unclear: list[dict[str, Any]],
+        missing: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        return {
+            "project_title": title,
+            "brief_markdown": draft,
+            "sanitized_text": msg,
+            "extraction": {
+                "project_title": title,
+                "confirmed": confirmed,
+                "unclear": unclear,
+                "missing": missing,
+            },
+            "quote_gate": {
+                "verified_count": len(confirmed) + len(unclear),
+                "downgraded_count": 0,
+                "rejected_count": 0,
+                "events": [],
+            },
+            "guard": {
+                "original_length": len(msg),
+                "sanitized_length": len(msg),
+                "emails_masked": 1,
+                "phones_masked": 1,
+            },
+            "provider": "demo",
+            "model": "demo-seed",
+            "fallback_used": False,
+            "primary_error": None,
+            "cached": False,
+        }
+
+    return [
+        {
+            "brief_key": "demo-brief-draft",
+            "status": "draft",
+            "sort_order": 1,
+            "project_title": "Koramangala Dental Clinic Website",
+            "client_message": dental_msg,
+            "brief_draft": dental_draft,
+            "extraction_payload": _make_extraction_payload(
+                "Koramangala Dental Clinic Website",
+                dental_msg,
+                dental_draft,
+                dental_confirmed,
+                dental_unclear,
+                dental_missing,
+            ),
+            "fork_analysis": dental_forks,
+            "hourly_rate": 1000.0,
+            "domain": "digital_web",
+            "share_slug": None,
+        },
+        {
+            "brief_key": "demo-brief-sent",
+            "status": "sent",
+            "sort_order": 2,
+            "project_title": "Mehta & Kulkarni CA Firm Website",
+            "client_message": ca_msg,
+            "brief_draft": ca_draft,
+            "extraction_payload": _make_extraction_payload(
+                "Mehta & Kulkarni CA Firm Website",
+                ca_msg,
+                ca_draft,
+                ca_confirmed,
+                ca_unclear,
+                ca_missing,
+            ),
+            "fork_analysis": ca_forks,
+            "hourly_rate": 1000.0,
+            "domain": "digital_web",
+            "share_slug": DEMO_SENT_SLUG,
+        },
+        {
+            "brief_key": "demo-brief-locked",
+            "status": "locked",
+            "sort_order": 3,
+            "project_title": "Aarav 30th Birthday Cake Order",
+            "client_message": cake_msg,
+            "brief_draft": cake_draft,
+            "extraction_payload": _make_extraction_payload(
+                "Aarav 30th Birthday Cake Order",
+                cake_msg,
+                cake_draft,
+                cake_confirmed,
+                cake_unclear,
+                cake_missing,
+            ),
+            "fork_analysis": cake_forks,
+            "hourly_rate": 1000.0,
+            "domain": "product_order",
+            "share_slug": DEMO_LOCKED_SLUG,
+            "locked_choices": {
+                "admin_editing": "option_b",
+                "ordering_payment": "option_a",
+                "booking_scheduling": "option_a",
+            },
+            "locked_client_note": "Please pack the eggless 500g batch separately. Pickup at 5:30 PM IST.",
+        },
+    ]
+
+
+@dataclass(frozen=True)
+class WorkspaceBriefRecord:
+    """Persisted workspace brief (Draft, Sent to Client, or Client Locked)."""
+
+    brief_id: str
+    workspace_token: str
+    brief_key: str
+    status: str
+    project_title: str
+    client_message: str
+    brief_draft: str
+    extraction_payload: dict[str, Any]
+    fork_analysis: dict[str, Any]
+    hourly_rate: float
+    domain: str
+    share_slug: str | None
+    sort_order: int
+    created_at: str
+    updated_at: str
+    share_data: dict[str, Any] | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        effective_status = self.status
+        if self.share_data and self.share_data.get("locked_at"):
+            effective_status = "locked"
+        elif self.share_slug and effective_status == "draft":
+            effective_status = "sent"
+
+        return {
+            "brief_id": self.brief_id,
+            "workspace_token": self.workspace_token,
+            "brief_key": self.brief_key,
+            "status": effective_status,
+            "project_title": self.project_title,
+            "client_message": self.client_message,
+            "brief_draft": self.brief_draft,
+            "extraction_payload": self.extraction_payload,
+            "fork_analysis": self.fork_analysis,
+            "hourly_rate": self.hourly_rate,
+            "domain": self.domain,
+            "share_slug": self.share_slug,
+            "share_path": f"/share/{self.share_slug}" if self.share_slug else None,
+            "share_data": self.share_data,
+            "sort_order": self.sort_order,
+            "created_at": self.created_at,
+            "updated_at": self.updated_at,
+        }
+
+
+class DemoStore:
+    """Idempotent SQLite/PostgreSQL store for demo workspace sessions and seeded sample briefs."""
+
+    def __init__(
+        self,
+        db_path: str,
+        *,
+        share_store: ShareStore,
+        pg_connect_factory: Callable[[str], Any] | None = None,
+    ) -> None:
+        self.db_path = db_path
+        self._share_store = share_store
+        self._db = DatabaseBackend(db_path, pg_connect_factory=pg_connect_factory)
+        self._init_schema()
+
+    @contextmanager
+    def _connect(self):
+        with self._db.connect() as conn:
+            yield conn
+
+    def _init_schema(self) -> None:
+        float_col = self._db.float_type
+        with self._connect() as conn:
+            conn.execute(
+                f"""
+                CREATE TABLE IF NOT EXISTS workspace_briefs (
+                    brief_id TEXT PRIMARY KEY,
+                    workspace_token TEXT NOT NULL,
+                    brief_key TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    project_title TEXT NOT NULL,
+                    client_message TEXT NOT NULL,
+                    brief_draft TEXT NOT NULL,
+                    extraction_json TEXT NOT NULL,
+                    fork_analysis_json TEXT NOT NULL,
+                    hourly_rate {float_col} NOT NULL,
+                    domain TEXT NOT NULL,
+                    share_slug TEXT,
+                    sort_order INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    UNIQUE(workspace_token, brief_key)
+                )
+                """
+            )
+
+    def seed_demo_workspace(self, workspace_token: str = DEMO_WORKSPACE_TOKEN) -> list[dict[str, Any]]:
+        """Idempotently seed the demo workspace briefs and their /share/<slug> links."""
+        specs = _build_demo_seed_specs()
+        now = _utc_and_ist_timestamp()
+
+        with self._connect() as conn:
+            for spec in specs:
+                brief_id = f"{workspace_token}:{spec['brief_key']}"
+                conn.execute(
+                    """
+                    INSERT INTO workspace_briefs (
+                        brief_id, workspace_token, brief_key, status, project_title,
+                        client_message, brief_draft, extraction_json, fork_analysis_json,
+                        hourly_rate, domain, share_slug, sort_order, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(brief_id) DO NOTHING
+                    """,
+                    (
+                        brief_id,
+                        workspace_token,
+                        spec["brief_key"],
+                        spec["status"],
+                        spec["project_title"],
+                        spec["client_message"],
+                        spec["brief_draft"],
+                        json.dumps(spec["extraction_payload"], ensure_ascii=False),
+                        json.dumps(spec["fork_analysis"], ensure_ascii=False),
+                        float(spec["hourly_rate"]),
+                        spec["domain"],
+                        spec.get("share_slug"),
+                        int(spec["sort_order"]),
+                        now,
+                        now,
+                    ),
+                )
+
+        # Ensure /share/<slug> rows exist idempotently without overwriting live client locks.
+        for spec in specs:
+            slug = spec.get("share_slug")
+            if not slug:
+                continue
+            existing_share = self._share_store.get_share(slug)
+            if existing_share is None:
+                confirmed = spec["extraction_payload"]["extraction"]["confirmed"]
+                forks = spec["fork_analysis"]["forks"]
+                self._share_store.save_share(
+                    project_title=spec["project_title"],
+                    summary_text=spec["client_message"],
+                    confirmed=confirmed,
+                    forks=forks,
+                    hourly_rate=float(spec["hourly_rate"]),
+                    domain=spec["domain"],
+                    brief_draft=spec["brief_draft"],
+                    slug=slug,
+                )
+                existing_share = self._share_store.get_share(slug)
+
+            if (
+                spec["status"] == "locked"
+                and existing_share is not None
+                and not existing_share.locked_at
+            ):
+                self._share_store.lock_choices(
+                    slug,
+                    spec.get("locked_choices") or {},
+                    client_note=spec.get("locked_client_note") or "",
+                )
+
+        return self.list_workspace_briefs(workspace_token)
+
+    def list_workspace_briefs(self, workspace_token: str) -> list[dict[str, Any]]:
+        """Return all persisted briefs for workspace_token, enriched with live share status."""
+        if not workspace_token:
+            return []
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM workspace_briefs
+                WHERE workspace_token = ?
+                ORDER BY sort_order ASC, created_at ASC
+                """,
+                (workspace_token,),
+            ).fetchall()
+
+        results: list[dict[str, Any]] = []
+        for row in rows:
+            slug = row["share_slug"]
+            share_record = self._share_store.get_share(slug) if slug else None
+            record = WorkspaceBriefRecord(
+                brief_id=row["brief_id"],
+                workspace_token=row["workspace_token"],
+                brief_key=row["brief_key"],
+                status=row["status"],
+                project_title=row["project_title"],
+                client_message=row["client_message"],
+                brief_draft=row["brief_draft"],
+                extraction_payload=json.loads(row["extraction_json"]),
+                fork_analysis=json.loads(row["fork_analysis_json"]),
+                hourly_rate=float(row["hourly_rate"]),
+                domain=row["domain"],
+                share_slug=slug,
+                sort_order=int(row["sort_order"]),
+                created_at=row["created_at"],
+                updated_at=row["updated_at"],
+                share_data=share_record.to_dict() if share_record else None,
+            )
+            results.append(record.to_dict())
+        return results

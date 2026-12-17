@@ -56,6 +56,7 @@
     loadBakerySampleBtn: document.getElementById("load-bakery-sample-btn"),
     copyBriefBtn: document.getElementById("copy-brief-btn"),
     statusBanner: document.getElementById("status-banner"),
+    signOutBtn: document.getElementById("sign-out-btn"),
   };
 
   const maxChars = Number(els.clientMessage.dataset.maxChars) || 8000;
@@ -938,6 +939,9 @@
       stopShareLockPolling();
       shareSlug = null;
       lockedShareData = null;
+      Object.keys(previewSides).forEach((key) => {
+        delete previewSides[key];
+      });
       updateShareButtonState();
       els.briefTitle.value = data.project_title || "Client Project Brief";
       els.briefContent.value = toPlainBriefText(data.brief_markdown || "");
@@ -1246,6 +1250,27 @@
       }
     });
   });
+
+  async function handleSignOut() {
+    if (!els.signOutBtn) return;
+    els.signOutBtn.disabled = true;
+    els.signOutBtn.textContent = "Signing out...";
+    try {
+      stopShareLockPolling();
+      const response = await fetch("/api/auth/logout", { method: "POST" });
+      const data = await response.json();
+      localStorage.removeItem(STORAGE_KEY);
+      window.location.assign((data && data.redirect_url) || "/login");
+    } catch {
+      els.signOutBtn.disabled = false;
+      els.signOutBtn.textContent = "Sign Out";
+      setStatus("Unable to sign out right now. Please try again.", "alert");
+    }
+  }
+
+  if (els.signOutBtn) {
+    els.signOutBtn.addEventListener("click", handleSignOut);
+  }
 
   els.generateBtn.addEventListener("click", handleGenerate);
   els.refineBtn.addEventListener("click", handleRefine);
