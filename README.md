@@ -1,79 +1,253 @@
 # BriefReady — Interactive Visual Fork
 
-Turn messy client WhatsApp threads, emails, and call notes into a **quote-locked scope brief** and a **tap-to-confirm visual client decision link** in seconds—no login wall required.
+> **By Team ShuGo (Siddharth Goutham)** · We Code Coders Round 3  
+> Live Deployment: https://briefready-production-98d3caa0.up.railway.app
+
+BriefReady turns messy client WhatsApp threads, emails, and call notes into a **quote-verified scope brief**, **parallel A/B scope forks with live INR (`₹`) pricing**, a **zero-login `/share/<slug>` client confirmation link**, and **client-ready PDF & WhatsApp exports**—in seconds.
 
 ---
 
-## Overview
+## 1. Overview & Problem Solved
 
-When a client sends an ambiguous request, BriefReady prevents silent scope assumptions and underquoting:
+Freelancers, boutique studios, and custom-order creators regularly lose margin to **silent scope assumptions**: a client asks for *"a clean clinic website before next month"* or *"a birthday cake for ~25–30 guests"*, and neither side surfaces unspoken decisions (user logins, CMS access, live booking, payment gateways, add-on variants) until late in delivery.
 
-1. **Input Guard & Quote-Locked Extraction**: Enforces length bounds, masks phone numbers (including Indian `+91` mobile numbers) and email addresses before any LLM call, extracts `Confirmed`, `Unclear`, and `Missing` items, and verifies every Confirmed/Unclear quote verbatim via a deterministic **Quote Gate**.
-2. **Parallel Builder Agents & Fork Engine**: Runs **Lean**, **Typical**, and **Thorough** LangGraph builders concurrently (`temperature=0`, staggered with 429 exponential backoff and automatic deterministic fallback), detects slot disagreements, and ranks the top scope forks by hours and `₹` (INR) cost swing.
-3. **Interactive Visual Fork & Client Tap Link**: Hydrates live clickable mini-UI previews for Option A vs. Option B inside every fork card and generates a mobile-first `/share/<slug>` client link where clients tap choices, see totals update live in `₹`, and lock the scope.
+BriefReady eliminates guesswork before work begins:
+- **Zero-fabrication scoping:** Every confirmed claim and uncertainty is verified verbatim against the client's raw message before reaching the freelancer.
+- **Visual scope pricing instead of wall-of-text quotes:** Ambiguous requirements become side-by-side **Option A vs. Option B** forks with live effort (`Hrs`) and `₹` (INR) pricing swings.
+- **Frictionless client sign-off:** Clients open a public `/share/<slug>` link (no login required), tap their preferred options, watch the total update live in `₹`, and lock the agreed scope.
 
 ---
 
-## Local Setup
+## 2. Core & Round 3 Features
 
+### Security, Privacy & Deterministic Grounding
+- **Input Guard (`services/input_guard.py`):** Enforces input bounds (`MAX_CLIENT_MESSAGE_CHARS=8000`), normalizes control characters, masks emails (`[EMAIL_REDACTED]`) and phone numbers including Indian `+91` mobile numbers (`[PHONE_REDACTED]`) before any external LLM call, and fences client text inside `<untrusted_client_message>` delimiters.
+- **Quote-Locked Extraction & Deterministic Quote Gate (`services/extractor.py`, `services/quote_gate.py`):** Extracts `Confirmed`, `Unclear`, and `Missing` items validated by Pydantic (`services/schemas.py`), then verifies every `Confirmed` and `Unclear` quote verbatim against the sanitized message—automatically downgrading or rejecting unverified claims.
+- **Source Highlights & Checklist Sync:** Cross-references verified quotes back to the masked source text and tracks deliverable completion (`checked_deliverables`) plus copyable client clarification questions.
+
+### Parallel LangGraph Fork Engine & Client Tap Links
+- **3 Concurrent LangGraph Builders (`services/builder_agents.py`, `services/fork_engine.py`):** Runs **Lean**, **Typical**, and **Thorough** scoping agents at `temperature=0` across 10 standardized decision slots (`services/decision_slots.py`) for `digital_web` and `product_order` domains, with staggered execution, `429` retry backoff, SQLite/memory caching (`services/scope_cache.py`), and deterministic fallback if external providers fail.
+- **Live INR (`₹`) Pricing & Option Previews:** Adjusts costs dynamically by `Rate (₹/hr)` (default `₹1,000/hr`) and renders a clean **Live Option Preview** card directly beneath each Option A / Option B pair.
+- **Zero-Login Client Decision Link (`/share/<slug>`):** Generates a public, mobile-first tap page (`templates/share.html`, `static/js/share.js`, `static/js/fork_previews.js`) where clients choose Option A/B, see live totals in `₹`, add an optional note, and click **Confirm & Lock Choices** (`POST /api/share/<slug>/lock`). Once locked, the freelancer workspace automatically syncs to read-only **Client Locked** state.
+
+### Workspace Lifecycle, SaaS Tiers & Round 3 Workflow
+- **Dedicated Sign-In (`/login`) & Sliding Workspace Drawer:** Cookie-backed workspace auth (`demo@briefready.in` / `DemoUser123`) starting completely fresh (`0` briefs) with a slide-out **Workspace & Clients** drawer (`+ New Client Brief`, `Manage Clients` list) tracking live brief states:
+  - `Draft` → generated / edited locally
+  - `Sent to Client` → `/share/<slug>` created, awaiting client lock
+  - `Client Locked` → client confirmed & locked options on `/share/<slug>`
+  - `Done` → marked complete (`POST /api/briefs/<brief_key>/complete`) in read-only archival mode (remains inspectable/exportable and still counts toward monthly Starter quota)
+- **SaaS Plans & Monthly Quota Enforcement (`services/demo_store.py`):**
+  - **Starter (`₹0/mo`):** Up to **3 briefs/month** (4th brief returns `402 QUOTA_EXCEEDED`), PII masking, Quote Gate, parallel A/B forks, and `/share/<slug>` client lock links.
+  - **Pro (`₹199/mo`):** Unlimited briefs/month, multi-client history, **Branded PDF Export** (`GET /api/briefs/<id>/export/pdf` via `fpdf2`), **WhatsApp Summary** (`GET /api/briefs/<id>/export/whatsapp` with one-click copy + `wa.me` link), and **Inline Custom Fork Editor**.
+  - **Studio (`₹499/mo`):** Everything in Pro + **Domain Scoping Templates** + **Studio Company Name Branding** on exports.
+- **Inline Custom Fork Editor (Pro & Studio, `PUT /api/briefs/<id>/forks`):** Default calm View Mode cards (`Include` + `Edit` in header); clicking `Edit` or `+ Add Fork` unlocks inline editing for fork titles, Option A/B labels, scope descriptions, and hours with live INR recalculation, `Delete`, and `Done` save—syncing directly to SQLite, `/share/<slug>`, and PDF/WhatsApp exports (strictly locked on `Done` / `Client Locked` briefs, `403` gated on Starter).
+- **Domain Scoping Templates (Studio Only, `GET /api/templates`):** Displays **Web / App Development** (`₹1,200/hr`), **Design / Branding** (`₹1,500/hr`), **Custom Orders / Events** (`₹800/hr`), and **Consulting** (`₹2,000/hr`) in Step 1 exclusively when on `studio`, tuning default hourly rate, message placeholder, domain, and helper guidance.
+- **Studio Brand Header Popover (Studio Only, `POST /api/billing/company`):** Top-right `Studio Brand` button & popover (hidden on `starter` and `pro`) saves the agency/studio name in SQLite and renders it prominently as the issuer header/footer on PDF agreements (`<Company Name> | CLIENT SCOPE AGREEMENT`) and at the top of WhatsApp summaries (`*<Company Name> — Project Scope*`).
+- **Judge Evaluation Mode & Billing (`Pricing` Modal):** Supports Razorpay test keys (`RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` with HMAC verification) when configured, automatic simulated test checkout when unset, and instant plan switching / **Reset to Starter (`₹0`)** (`POST /api/billing/reset-plan`) preserving existing briefs so judges can compare Starter vs. Pro vs. Studio on the exact same brief.
+
+---
+
+## 3. System Architecture & Tech Stack
+
+| Layer | Technology / Modules |
+|---|---|
+| **Backend & WSGI** | Python, Flask (`>=3.0,<4.0`), Gunicorn (`>=22.0,<24.0`), Werkzeug `ProxyFix` (`app.py`, `config.py`) |
+| **AI & Agent Orchestration** | LangGraph (`>=1.0,<2.0`), OpenAI SDK (`>=1.40,<3.0`), OpenRouter + optional Groq/OpenAI-compatible failover (`services/llm_provider.py`, `services/extractor.py`, `services/builder_agents.py`) |
+| **Validation & Guardrails** | Pydantic v2 (`services/schemas.py`), deterministic `InputGuard` (`services/input_guard.py`) & `QuoteGate` (`services/quote_gate.py`) |
+| **Exports** | Pure-Python PDF generation with `fpdf2` (`services/export_service.py`) & formatted WhatsApp deep-links |
+| **Persistence** | SQLite (local or mounted volume) / PostgreSQL adapter (`services/db_adapter.py`, `services/demo_store.py`, `services/share_store.py`, `services/scope_cache.py`) |
+| **Frontend** | Vanilla HTML5, CSS3, ES6 JavaScript (`templates/login.html`, `templates/index.html`, `templates/share.html`, `static/js/app.js`, `static/js/login.js`, `static/js/share.js`, `static/js/fork_previews.js`, `static/css/styles.css`) |
+
+### Database Persistence Targets
+`services/db_adapter.py` (`resolve_database_target`) and `app.py` resolve the active store automatically in this priority:
+1. `DATABASE_URL` (`postgresql://...`, `postgres://...`, `sqlite:///...`, or file path)
+2. `BRIEFREADY_DB_PATH` (explicit SQLite file path, e.g., `/app/data/briefready.db`)
+3. `RAILWAY_VOLUME_MOUNT_PATH` (writes `<mount>/briefready.db`)
+4. Local default: `briefready.db` in the project root
+
+Tables maintained automatically on startup: `workspace_accounts`, `workspace_briefs`, `shared_briefs`, `extraction_cache`, and `forks_cache`.
+
+---
+
+## 4. Quick Start (Local Setup & Run)
+
+### Prerequisites
+- Python **3.10+** (verified on Python 3.11/3.12)
+- Node.js (optional, for running `node --check` JS syntax verification)
+- An OpenRouter API key (`OPENROUTER_API_KEY`) or compatible `PRIMARY_LLM_API_KEY`
+
+### 1. Clone & Create Virtual Environment
 ```bash
 git clone https://github.com/Siddharth-Goutham/BriefReady.git
 cd BriefReady
 
 python -m venv .venv
-# Windows PowerShell:
-.venv\Scripts\Activate.ps1
-# macOS / Linux:
-# source .venv/bin/activate
-
-pip install -r requirements.txt
-cp .env.example .env
-# Add your OPENROUTER_API_KEY (or PRIMARY_LLM_API_KEY) inside .env
-
-python app.py
 ```
 
-Open `http://127.0.0.1:5000` (or check `/health`).
-
-Run the test suite:
-
+Activate the virtual environment:
+```powershell
+# Windows PowerShell
+.venv\Scripts\Activate.ps1
+```
 ```bash
-py -m unittest discover -s tests -v
+# macOS / Linux
+source .venv/bin/activate
+```
+
+### 2. Install Dependencies
+```bash
+pip install -r requirements.txt
+```
+
+### 3. Configure Environment Variables
+Copy `.env.example` to `.env`:
+```bash
+# macOS / Linux
+cp .env.example .env
+```
+```powershell
+# Windows PowerShell
+Copy-Item .env.example .env
+```
+
+Edit `.env` with your credentials:
+```env
+FLASK_ENV=development
+SECRET_KEY=replace-with-a-random-secret
+DATABASE_URL=sqlite:///briefready.db
+
+# Option 1 (Quickstart via OpenRouter)
+OPENROUTER_API_KEY=sk-or-v1-your-key
+
+# Option 2 (Optional explicit primary & fallback endpoints)
+PRIMARY_LLM_BASE_URL=https://openrouter.ai/api/v1
+PRIMARY_LLM_API_KEY=your-primary-api-key
+PRIMARY_LLM_MODEL=google/gemma-4-31b-it:free
+
+FALLBACK_LLM_BASE_URL=https://api.groq.com/openai/v1
+FALLBACK_LLM_API_KEY=your-fallback-api-key
+FALLBACK_LLM_MODEL=openai/gpt-oss-120b
+
+# Optional Razorpay Test Keys (omit to use Judge Evaluation simulated checkout)
+# RAZORPAY_KEY_ID=rzp_test_...
+# RAZORPAY_KEY_SECRET=...
+```
+
+### 4. Start the Application
+```bash
+python app.py
+```
+Open **`http://127.0.0.1:5000`** in your browser (unauthenticated visits redirect to `/login`; health check is at `/health`).
+
+### 5. Run Tests
+```bash
+python -m unittest discover -s tests -v
 ```
 
 ---
 
-## Environment Variables
+## 5. Demo Reset & Judge Walkthrough
 
-| Variable | Required | Description |
-|---|---|---|
-| `OPENROUTER_API_KEY` | Yes (or `PRIMARY_LLM_API_KEY`) | OpenRouter API key used when `PRIMARY_LLM_API_KEY` is unset (defaults to `https://openrouter.ai/api/v1` and `google/gemma-4-31b-it:free`). |
-| `PRIMARY_LLM_BASE_URL` | Optional | Override primary OpenAI-compatible base URL. |
-| `PRIMARY_LLM_API_KEY` | Optional | Override primary API key. |
-| `PRIMARY_LLM_MODEL` | Optional | Override primary model ID. |
-| `FALLBACK_LLM_BASE_URL` | Optional | Secondary OpenAI-compatible failover URL (e.g., Groq). |
-| `FALLBACK_LLM_API_KEY` | Optional | Secondary provider API key for automatic failover. |
-| `FALLBACK_LLM_MODEL` | Optional | Secondary provider model ID. |
-| `DATABASE_URL` | Optional | Defaults locally to `sqlite:///briefready.db`. On Railway, accepts PostgreSQL (`postgresql://...`) or a mounted volume SQLite path (e.g., `sqlite:////data/briefready.db`). Also auto-detects `RAILWAY_VOLUME_MOUNT_PATH`. |
-| `SECRET_KEY` | Recommended in prod | Flask session secret key. |
-| `PORT` | Managed by Railway | Server listening port (defaults to `5000` locally). |
+### Reset to a Clean Slate
+Before judging or recording a fresh demo, run:
+```bash
+python reset_demo.py
+```
+(Or pass an explicit database target: `python reset_demo.py --db sqlite:////app/data/briefready.db`.)
 
-### Railway Deployment
-Public URL: https://briefready-production-98d3caa0.up.railway.app
+What `reset_demo.py` does safely without dropping schemas:
+- Deletes all rows from `workspace_briefs`, `shared_briefs`, `extraction_cache`, and `forks_cache`.
+- Resets the demo account (`demo-workspace-briefready` / `demo@briefready.in`) back to `plan_tier = 'starter'`, `0/3` monthly usage, and clears any saved `company_name` or Razorpay test IDs.
+- Respects `DATABASE_URL`, `BRIEFREADY_DB_PATH`, `RAILWAY_VOLUME_MOUNT_PATH`, local `briefready.db`, and `/app/data/briefready.db` (if present).
+- Starting or signing into the app afterward **never** auto-seeds sample briefs or pre-populates paid tiers.
 
-`Procfile` launches Gunicorn bound dynamically to `$PORT`:
+### End-to-End Evaluation Walkthrough
+1. **Sign In (Clean Start):** Open `/`, arrive at `/login`, click **Auto-fill Demo Credentials** (`demo@briefready.in` / `DemoUser123`) and **Sign In**. You start with `0` briefs in `Workspace`, `Starter (₹0/mo)` (`0/3` used), and **Domain Templates** / **Studio Brand** hidden.
+2. **Generate a Scope Brief (Starter):** Click **Sample: Website** or **Sample: Cake Order** and click **Generate Brief**. Inspect:
+   - Masked email/phone pills (`[EMAIL_REDACTED]`, `[PHONE_REDACTED]`)
+   - **Quotes** tab (source text highlights)
+   - **Scope Items** tab (`Confirmed (X)`, `Unclear (To Be Confirmed) (X)`, `Missing (X)`, deliverable checklist, and **Copy Questions**)
+   - **Forks** tab (clean Option A / Option B cards + **Live Option Preview**)
+3. **Test Quota & Plan Gating (Starter → Pro):**
+   - On Starter, clicking **Export PDF**, **WhatsApp Summary**, or fork **Edit** opens the **Pricing** modal prompting **Pro (`₹199/mo`)**. Creating 3 briefs reaches `3/3` and blocks the 4th (`402 QUOTA_EXCEEDED`).
+   - Open **Pricing** → **Upgrade to Pro (`₹199/mo`)** → confirm in Judge Evaluation Mode (simulated checkout, no real charge).
+4. **Edit Forks Inline & Export (Pro):**
+   - In **Forks**, click **Edit** on any card (or **+ Add Fork**), update option titles, descriptions, or hours (watching INR recalculate live), and click **Done** to persist to SQLite.
+   - Click **Export PDF** to download the Branded Scope Agreement PDF, and **WhatsApp Summary** to copy formatted scope text (`WhatsApp summary copied!` + `Open in WhatsApp` link).
+5. **Test Studio Templates & Custom Branding (Studio):**
+   - Open **Pricing** → **Upgrade to Studio (`₹499/mo`)**.
+   - **Domain Template** pills (`Web / App Development`, `Design / Branding`, `Custom Orders / Events`, `Consulting`) now appear in Step 1—select one to update default `Rate (₹/hr)`, helper guidance, and placeholder copy.
+   - Click **Studio Brand** in the top-right header, enter an agency name (e.g., `PixelCraft Studio`), and click **Save**. Re-export **Export PDF** and **WhatsApp Summary** to verify your custom company name appears at the top instead of generic BriefReady headers.
+   - Use **Pricing** → **Reset to Starter (`₹0`)** (`Judge Evaluation Mode`) at any time to revert tiers while keeping saved briefs intact for comparison.
+6. **Client Tap & Lock (`/share/<slug>`) + Mark as Done:**
+   - Click **Share Client Link** in Step 2 (status moves to `Sent to Client` in `Workspace`). Open `/share/<slug>` in an **Incognito** window (no login required), tap Option A/B choices, optionally add a note, and click **Confirm & Lock Choices**.
+   - Return to the freelancer tab: it automatically syncs to **Choices Locked** / `Client Locked`. Click **Mark as Done** to lock the brief into archival `Done` status (still viewable/exportable from `Workspace`).
 
+---
+
+## 6. Deployment (Railway)
+
+`Procfile` launches Gunicorn dynamically on `$PORT`:
 ```text
 web: gunicorn app:app --bind 0.0.0.0:$PORT --workers 2 --threads 4 --timeout 120
 ```
 
-Attach a **PostgreSQL** service (sets `DATABASE_URL`) or mount a persistent **Railway Volume** (e.g., at `/data`) so shared client links and request caches persist across redeploys.
+### Recommended Railway Setup
+1. Connect the GitHub repository to a Railway service.
+2. **Persist Data Across Redeploys (choose one):**
+   - **Option A — Railway Volume + SQLite (Recommended for simple single-instance deploys):**
+     - Mount a Railway Volume at `/app/data` (or `/data`).
+     - Set `BRIEFREADY_DB_PATH=/app/data/briefready.db` (or `RAILWAY_VOLUME_MOUNT_PATH=/app/data`, or `DATABASE_URL=sqlite:////app/data/briefready.db`).
+   - **Option B — Railway PostgreSQL:**
+     - Attach a PostgreSQL plugin so Railway injects `DATABASE_URL=postgresql://...` (`services/db_adapter.py` adapts queries automatically).
+3. **Configure Environment Variables in Railway:**
+   - `SECRET_KEY`: strong random secret string for Flask session cookies
+   - `OPENROUTER_API_KEY` (or `PRIMARY_LLM_BASE_URL`, `PRIMARY_LLM_API_KEY`, `PRIMARY_LLM_MODEL`)
+   - Optional failover: `FALLBACK_LLM_BASE_URL`, `FALLBACK_LLM_API_KEY`, `FALLBACK_LLM_MODEL`
+   - Optional Razorpay test checkout: `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`
+4. Verify deployment health at `GET /health` (`{"status": "ok", ...}`).
+5. To wipe Railway volume demo data before judging, run `python reset_demo.py` inside the Railway shell (`railway run python reset_demo.py` or service shell with `/app/data` mounted).
 
 ---
 
-## 4-Step Incognito Demo Walkthrough
+## 7. Testing & Troubleshooting
 
-1. **Generate Brief**: In the main workspace, click **Sample: Cake Order** (or **Sample: Website**) and click **Generate Brief**. Review the masked PII badge (`[PHONE_REDACTED]`), verified quotes in **Quotes**, categorized gaps in **Scope Items**, and the editable plain-text **Brief Draft**.
-2. **Inspect Forks**: Switch to the **Forks** tab to view the top ranked Option A vs. Option B cards with live clickable mini-UI previews, editable `Hrs`, and `₹/hr` rate calculation.
-3. **Share Client Tap Link**: Click **Share Client Link** in the **Scope Brief** header (copies `/share/<slug>` to your clipboard). Open that URL in a new **Incognito** browser window—no login required.
-4. **Lock Choices**: On the shared client page, tap **Option A** or **Option B** on each card (watching the live hours and `₹` total bar update), optionally add a client note, and click **Confirm & Lock Choices**. Return to the freelancer workspace: it syncs to the read-only **Choices Locked** state automatically.
+### Verification Commands
+Run the full unit/integration test suite (uses isolated temporary SQLite databases and mocked LLM clients—no external API calls required):
+```bash
+python -m unittest discover -s tests -v
+```
+Current suite covers **54 tests** across:
+- `tests/test_app.py` (routes, health, auth redirect, ProxyFix HTTPS share URLs)
+- `tests/test_guard_and_gate.py` (PII masking, untrusted block escaping, Quote Gate verification, cache persistence)
+- `tests/test_forks.py` (10 slots, INR effort calculation, retries, fallback)
+- `tests/test_share.py` (`/share/<slug>` creation, locking, DB resolution, Postgres adapter)
+- `tests/test_demo.py` (dedicated `/login`, invalid credentials, fresh empty workspace)
+- `tests/test_workspace_drawer.py` (drawer lifecycle, status transitions, `Mark as Done`)
+- `tests/test_billing_and_quota.py` (Starter 3-brief cap, `Done` quota counting, Razorpay HMAC & simulated upgrade, Judge Evaluation reset)
+- `tests/test_exports.py` (Starter `403` export gating, Pro/Studio PDF & WhatsApp exports)
+- `tests/test_phase3.py` (Domain templates gating, inline fork editor persistence + `/share/<slug>` sync, Studio brand header & export branding)
+- `tests/test_reset_demo.py` (`reset_demo.py` wipe & `BRIEFREADY_DB_PATH` resolution)
+
+Check client JavaScript syntax (with Node.js installed):
+```bash
+node --check static/js/login.js
+node --check static/js/app.js
+node --check static/js/share.js
+node --check static/js/fork_previews.js
+```
+
+### Troubleshooting
+- **"LLM provider not configured" or timeout errors:** Verify `OPENROUTER_API_KEY` (or `PRIMARY_LLM_BASE_URL` + `PRIMARY_LLM_API_KEY` + `PRIMARY_LLM_MODEL`) is set in `.env` or Railway variables, and confirm `/health` reports `configured: true`. Note that `/api/forks` automatically falls back to deterministic forks if upstream rate limits occur.
+- **SQLite data disappears after Railway redeploy:** Ensure a Railway Volume is mounted and `BRIEFREADY_DB_PATH=/app/data/briefready.db` (or `DATABASE_URL` / `RAILWAY_VOLUME_MOUNT_PATH`) points to that mount rather than the ephemeral container filesystem.
+- **Stale brief still visible after running `reset_demo.py`:** Refresh the browser tab (`/`): `initWorkspaceBriefs()` automatically clears stale `localStorage` drafts whose `brief_key` no longer exists in the database.
+- **Port conflict locally:** Set `PORT=5001` in your environment before running `python app.py`.
+
+---
+
+## 8. Roadmap
+
+- **Multi-user OAuth / Team Accounts:** Replace single demo credentials with per-freelancer/agency accounts and role-based workspace invites.
+- **Live Razorpay Subscriptions & Webhooks:** Move from test-mode order verification to automated webhook-driven renewals, invoices, and plan lifecycle sync.
+- **Custom Deliverable Clause Library:** Allow Studio users to attach reusable milestone schedules, revision caps, and payment terms into Domain Templates and PDF agreements.
+- **Direct WhatsApp Cloud / Email Delivery:** Send `/share/<slug>` links and locked PDF agreements to clients in one click without leaving BriefReady.
