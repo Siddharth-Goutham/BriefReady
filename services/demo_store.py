@@ -5,10 +5,11 @@ import secrets
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, Callable
 
 from services.db_adapter import DatabaseBackend
-from services.share_store import ShareStore, _utc_and_ist_timestamp
+from services.share_store import IST_TZ, ShareStore, _utc_and_ist_timestamp
 
 DEMO_WORKSPACE_TOKEN = "demo-workspace-briefready"
 DEMO_ACCOUNT = {
@@ -18,6 +19,61 @@ DEMO_ACCOUNT = {
 
 DEMO_SENT_SLUG = "demo-mehta-ca-website"
 DEMO_LOCKED_SLUG = "demo-aarav-birthday-cake"
+
+PLAN_CATALOG: dict[str, dict[str, Any]] = {
+    "starter": {
+        "tier": "starter",
+        "name": "Starter",
+        "price_inr": 0,
+        "amount_paise": 0,
+        "monthly_limit": 3,
+        "features": [
+            "Up to 3 briefs/month",
+            "PII masking & Quote Gate",
+            "Parallel A/B forks",
+            "/share/<slug> client lock link",
+        ],
+    },
+    "pro": {
+        "tier": "pro",
+        "name": "Pro",
+        "price_inr": 199,
+        "amount_paise": 19900,
+        "monthly_limit": None,
+        "features": [
+            "Unlimited briefs/month",
+            "Multi-client history",
+            "Branded PDF export",
+            "WhatsApp summary & inline custom fork editor",
+        ],
+    },
+    "studio": {
+        "tier": "studio",
+        "name": "Studio",
+        "price_inr": 499,
+        "amount_paise": 49900,
+        "monthly_limit": None,
+        "features": [
+            "Everything in Pro",
+            "Domain scoping templates",
+            "Studio branding on exports",
+        ],
+    },
+}
+
+
+def _current_year_month() -> str:
+    return datetime.now(IST_TZ).strftime("%Y-%m")
+
+
+class QuotaExceededError(Exception):
+    """Raised when a Starter workspace exceeds its monthly brief quota."""
+
+    def __init__(self, billing: dict[str, Any]) -> None:
+        self.billing = billing
+        super().__init__(
+            "Starter plan limit reached (3/3 briefs used this month). Upgrade to Pro (₹199/mo) for unlimited briefs."
+        )
 
 
 def _build_demo_seed_specs() -> list[dict[str, Any]]:
@@ -713,6 +769,7 @@ class DemoStore:
 
     def _init_schema(self) -> None:
         float_col = self._db.float_type
+        current_ym = _current_year_month()
         with self._connect() as conn:
             conn.execute(
                 f"""
@@ -730,6 +787,7 @@ class DemoStore:
                     domain TEXT NOT NULL,
                     share_slug TEXT,
                     checked_deliverables_json TEXT,
+                    created_ym TEXT,
                     sort_order INTEGER NOT NULL DEFAULT 0,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL,
@@ -737,9 +795,26 @@ class DemoStore:
                 )
                 """
             )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS workspace_accounts (
+                    workspace_token TEXT PRIMARY KEY,
+                    email TEXT NOT NULL,
+                    plan_tier TEXT NOT NULL DEFAULT 'starter',
+                    razorpay_order_id TEXT,
+                    razorpay_payment_id TEXT,
+                    upgraded_at TEXT,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+                """
+            )
             if self._db.is_postgres:
                 conn.execute(
                     "ALTER TABLE workspace_briefs ADD COLUMN IF NOT EXISTS checked_deliverables_json TEXT"
+                )
+                conn.execute(
+                    "ALTER TABLE workspace_briefs ADD COLUMN IF NOT EXISTS created_ym TEXT"
                 )
             else:
                 cols = {
@@ -750,6 +825,158 @@ class DemoStore:
                     conn.execute(
                         "ALTER TABLE workspace_briefs ADD COLUMN checked_deliverables_json TEXT"
                     )
+                if "created_ym" not in cols:
+                    conn.execute(
+                        "ALTER TABLE workspace_briefs ADD COLUMN created_ym TEXT"
+                    )
+            conn.execute(
+                "UPDATE workspace_briefs SET created_ym = ? WHERE created_ym IS NULL",
+                (current_ym,),
+            )
+
+    def ensure_workspace_account(
+        self, workspace_token: str, email: str = ""
+    ) -> dict[str, Any]:
+        """Idempotently initialize a workspace account row on Starter plan."""
+        now = _utc_and_ist_timestamp()
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO workspace_accounts (
+                    workspace_token, email, plan_tier, created_at, updated_at
+                ) VALUES (?, ?, 'starter', ?, ?)
+                ON CONFLICT(workspace_token) DO NOTHING
+                """,
+                (workspace_token, email or DEMO_ACCOUNT["email"], now, now),
+            )
+        return self.get_billing_status(workspace_token)
+
+    def count_monthly_briefs(
+        self, workspace_token: str, year_month: str | None = None
+    ) -> int:
+        """Count all workspace briefs created in the given month (Draft, Sent, Locked, and Done)."""
+        if not workspace_token:
+            return 0
+        ym = year_month or _current_year_month()
+        with self._connect() as conn:
+            row = conn.execute(
+                """
+                SELECT COUNT(*) AS cnt FROM workspace_briefs
+                WHERE workspace_token = ? AND created_ym = ?
+                """,
+                (workspace_token, ym),
+            ).fetchone()
+        return int(row["cnt"]) if row else 0
+
+    def get_billing_status(
+        self,
+        workspace_token: str,
+        *,
+        razorpay_configured: bool = False,
+    ) -> dict[str, Any]:
+        """Return current plan tier, monthly usage, quota status, and plan catalog."""
+        ym = _current_year_month()
+        now = _utc_and_ist_timestamp()
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO workspace_accounts (
+                    workspace_token, email, plan_tier, created_at, updated_at
+                ) VALUES (?, ?, 'starter', ?, ?)
+                ON CONFLICT(workspace_token) DO NOTHING
+                """,
+                (workspace_token, DEMO_ACCOUNT["email"], now, now),
+            )
+            acc = conn.execute(
+                "SELECT * FROM workspace_accounts WHERE workspace_token = ?",
+                (workspace_token,),
+            ).fetchone()
+
+        tier = (acc["plan_tier"] if acc else "starter") or "starter"
+        if tier not in PLAN_CATALOG:
+            tier = "starter"
+        plan_meta = PLAN_CATALOG[tier]
+        monthly_used = self.count_monthly_briefs(workspace_token, ym)
+        monthly_limit = plan_meta["monthly_limit"]
+        remaining = max(0, monthly_limit - monthly_used) if monthly_limit is not None else None
+        quota_exceeded = bool(monthly_limit is not None and monthly_used >= monthly_limit)
+
+        return {
+            "workspace_token": workspace_token,
+            "plan_tier": tier,
+            "plan_name": plan_meta["name"],
+            "price_inr": plan_meta["price_inr"],
+            "monthly_limit": monthly_limit,
+            "monthly_used": monthly_used,
+            "remaining": remaining,
+            "quota_exceeded": quota_exceeded,
+            "year_month": ym,
+            "razorpay_configured": bool(razorpay_configured),
+            "upgraded_at": acc["upgraded_at"] if acc else None,
+            "razorpay_order_id": acc["razorpay_order_id"] if acc else None,
+            "razorpay_payment_id": acc["razorpay_payment_id"] if acc else None,
+            "plans": [PLAN_CATALOG["starter"], PLAN_CATALOG["pro"], PLAN_CATALOG["studio"]],
+        }
+
+    def can_create_brief(
+        self,
+        workspace_token: str,
+        brief_key: str | None = None,
+        *,
+        razorpay_configured: bool = False,
+    ) -> tuple[bool, dict[str, Any]]:
+        """Check whether creating/saving a brief is permitted under the workspace's plan."""
+        billing = self.get_billing_status(
+            workspace_token, razorpay_configured=razorpay_configured
+        )
+        clean_key = (brief_key or "").strip()
+        if clean_key:
+            with self._connect() as conn:
+                existing = conn.execute(
+                    "SELECT 1 FROM workspace_briefs WHERE workspace_token = ? AND brief_key = ?",
+                    (workspace_token, clean_key),
+                ).fetchone()
+            if existing is not None:
+                return True, billing
+        return (not billing["quota_exceeded"]), billing
+
+    def upgrade_plan(
+        self,
+        workspace_token: str,
+        plan_tier: str,
+        *,
+        razorpay_order_id: str | None = None,
+        razorpay_payment_id: str | None = None,
+        razorpay_configured: bool = False,
+    ) -> dict[str, Any]:
+        """Persist an upgraded plan tier in SQLite and return updated billing status."""
+        if plan_tier not in PLAN_CATALOG:
+            raise ValueError(f"Unsupported plan tier '{plan_tier}'.")
+        now = _utc_and_ist_timestamp()
+        self.ensure_workspace_account(workspace_token)
+        with self._connect() as conn:
+            conn.execute(
+                """
+                UPDATE workspace_accounts
+                SET plan_tier = ?,
+                    razorpay_order_id = ?,
+                    razorpay_payment_id = ?,
+                    upgraded_at = ?,
+                    updated_at = ?
+                WHERE workspace_token = ?
+                """,
+                (
+                    plan_tier,
+                    razorpay_order_id,
+                    razorpay_payment_id,
+                    now,
+                    now,
+                    workspace_token,
+                ),
+            )
+        return self.get_billing_status(
+            workspace_token, razorpay_configured=razorpay_configured
+        )
 
     def _row_to_dict(self, row: Any) -> dict[str, Any]:
         slug = row["share_slug"]
@@ -987,15 +1214,19 @@ class DemoStore:
                     ),
                 )
             else:
+                allowed, billing = self.can_create_brief(workspace_token, clean_key)
+                if not allowed:
+                    raise QuotaExceededError(billing)
                 next_status = "sent" if resolved_slug else "draft"
+                current_ym = _current_year_month()
                 conn.execute(
                     """
                     INSERT INTO workspace_briefs (
                         brief_id, workspace_token, brief_key, status, project_title,
                         client_message, brief_draft, extraction_json, fork_analysis_json,
                         hourly_rate, domain, share_slug, checked_deliverables_json,
-                        sort_order, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        created_ym, sort_order, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         brief_id,
@@ -1015,6 +1246,7 @@ class DemoStore:
                         clean_domain,
                         resolved_slug,
                         json.dumps(checked_deliverables or {}, ensure_ascii=False),
+                        current_ym,
                         0,
                         now,
                         now,

@@ -83,8 +83,10 @@ class TestWorkspaceDrawerAndLifecycle(unittest.TestCase):
         # No email pill in header
         self.assertNotIn("topbar-user-tag", html)
         self.assertNotIn(DEMO_ACCOUNT["email"], html.split('<script id="demo-bootstrap-data"')[0])
-        # Ensure no Phase 1C billing/quota/Razorpay UI is present
-        self.assertNotIn("Razorpay", html)
+        # Verify Phase 1C Pricing modal & button are present while header stays minimal
+        self.assertIn('id="pricing-btn"', html)
+        self.assertNotIn("plan-status-pill", html)
+        self.assertIn('id="pricing-modal"', html)
 
         with self.client.get("/static/js/app.js") as js_resp:
             self.assertEqual(js_resp.status_code, 200)
@@ -100,7 +102,7 @@ class TestWorkspaceDrawerAndLifecycle(unittest.TestCase):
     def test_creating_switching_sharing_and_locking_brief_updates_sqlite_status(self):
         self.client.post("/api/auth/login", json=DEMO_ACCOUNT)
 
-        # Create a brand-new Draft brief (prior 3 demo briefs remain untouched -> 4 total)
+        # Create a brand-new Draft brief (starts at 0 -> 1 total)
         create_resp = self.client.post(
             "/api/workspace/briefs",
             json={
@@ -124,7 +126,8 @@ class TestWorkspaceDrawerAndLifecycle(unittest.TestCase):
         self.assertEqual(brief["pricing_summary"]["mode"], "range")
         self.assertEqual(brief["pricing_summary"]["min_cost"], 3000.0)
         self.assertEqual(brief["pricing_summary"]["max_cost"], 12000.0)
-        self.assertEqual(len(created_data["briefs"]), 4)
+        self.assertEqual(len(created_data["briefs"]), 1)
+        self.assertEqual(created_data["billing"]["monthly_used"], 1)
 
         # Creating a /share/<slug> link transitions the brief in SQLite from Draft -> Sent to Client
         share_resp = self.client.post(
@@ -169,7 +172,7 @@ class TestWorkspaceDrawerAndLifecycle(unittest.TestCase):
         list_resp = self.client.get("/api/workspace/briefs")
         self.assertEqual(list_resp.status_code, 200)
         all_briefs = list_resp.get_json()["briefs"]
-        self.assertEqual(len(all_briefs), 4)
+        self.assertEqual(len(all_briefs), 1)
         updated = next(b for b in all_briefs if b["brief_key"] == brief_key)
         self.assertEqual(updated["status"], "locked")
         self.assertEqual(updated["pricing_summary"]["mode"], "locked")
@@ -203,10 +206,11 @@ class TestWorkspaceDrawerAndLifecycle(unittest.TestCase):
         self.assertEqual(done_alias.status_code, 200)
         self.assertEqual(done_alias.get_json()["brief"]["status"], "done")
 
-        # Refreshing /api/workspace/briefs and GET / keeps status='done' and still counts toward total briefs (4)
-        refreshed_list = self.client.get("/api/workspace/briefs").get_json()["briefs"]
-        self.assertEqual(len(refreshed_list), 4)
-        refreshed_brief = next(b for b in refreshed_list if b["brief_key"] == brief_key)
+        # Refreshing /api/workspace/briefs and GET / keeps status='done' and still counts toward monthly usage (1)
+        refreshed_list = self.client.get("/api/workspace/briefs").get_json()
+        self.assertEqual(len(refreshed_list["briefs"]), 1)
+        self.assertEqual(refreshed_list["billing"]["monthly_used"], 1)
+        refreshed_brief = next(b for b in refreshed_list["briefs"] if b["brief_key"] == brief_key)
         self.assertEqual(refreshed_brief["status"], "done")
 
         # Reopening single brief endpoint keeps status='done'
@@ -223,7 +227,7 @@ class TestWorkspaceDrawerAndLifecycle(unittest.TestCase):
         finally:
             conn.close()
         self.assertEqual(done_col, "done")
-        self.assertEqual(total_rows, 4)
+        self.assertEqual(total_rows, 1)
 
 
 if __name__ == "__main__":

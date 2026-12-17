@@ -30,6 +30,9 @@ class Config:
     LLM_TIMEOUT_SECONDS = float(os.getenv("LLM_TIMEOUT_SECONDS", "30"))
     MAX_CLIENT_MESSAGE_CHARS = int(os.getenv("MAX_CLIENT_MESSAGE_CHARS", "8000"))
 
+    RAZORPAY_KEY_ID = os.getenv("RAZORPAY_KEY_ID", "")
+    RAZORPAY_KEY_SECRET = os.getenv("RAZORPAY_KEY_SECRET", "")
+
     @classmethod
     def llm_status(cls) -> dict:
         """Return non-secret configuration status for primary and fallback providers."""

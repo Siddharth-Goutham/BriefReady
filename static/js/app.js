@@ -70,6 +70,21 @@
     confirmDoneModal: document.getElementById("confirm-done-modal"),
     confirmDoneCancelBtn: document.getElementById("confirm-done-cancel-btn"),
     confirmDoneSubmitBtn: document.getElementById("confirm-done-submit-btn"),
+    pricingBtn: document.getElementById("pricing-btn"),
+    drawerQuotaBar: document.getElementById("drawer-quota-bar"),
+    drawerQuotaText: document.getElementById("drawer-quota-text"),
+    drawerUpgradeBtn: document.getElementById("drawer-upgrade-btn"),
+    pricingModal: document.getElementById("pricing-modal"),
+    pricingCloseBtn: document.getElementById("pricing-close-btn"),
+    pricingQuotaSubtitle: document.getElementById("pricing-quota-subtitle"),
+    pricingAlertBanner: document.getElementById("pricing-alert-banner"),
+    pricingTierCards: Array.from(document.querySelectorAll(".pricing-tier-card")),
+    pricingTierBtns: Array.from(document.querySelectorAll(".pricing-tier-btn")),
+    simulatedCheckoutBox: document.getElementById("simulated-checkout-box"),
+    simulatedOrderId: document.getElementById("simulated-order-id"),
+    simulatedCheckoutSummary: document.getElementById("simulated-checkout-summary"),
+    simulatedCheckoutCancelBtn: document.getElementById("simulated-checkout-cancel-btn"),
+    simulatedCheckoutConfirmBtn: document.getElementById("simulated-checkout-confirm-btn"),
     demoBootstrapEl: document.getElementById("demo-bootstrap-data"),
   };
 
@@ -85,9 +100,13 @@
   let workspaceBriefs = [];
   let activeBriefKey = null;
   let activeBriefStatus = null;
+  let billingStatus = null;
   let drawerOpen = false;
   let drawerCloseTimer = null;
   let confirmDoneOpen = false;
+  let pricingModalOpen = false;
+  let pendingOrder = null;
+  let razorpayScriptPromise = null;
   let persistTimer = null;
   const copyTimers = new WeakMap();
 
@@ -1027,6 +1046,14 @@
       return;
     }
 
+    if (!activeBriefKey && billingStatus && billingStatus.quota_exceeded) {
+      const msg =
+        "Starter plan limit reached (3/3 briefs used this month). Upgrade to Pro (₹199/mo) for unlimited briefs.";
+      setStatus(msg, "alert");
+      openPricingModal(msg);
+      return;
+    }
+
     setBusy(true);
     setStatus("Preparing your brief...", "accent");
 
@@ -1034,9 +1061,24 @@
       const response = await fetch("/api/extract", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message }),
+        body: JSON.stringify({
+          message,
+          brief_key: activeBriefKey,
+        }),
       });
       const data = await response.json();
+      if (response.status === 402 || data.code === "QUOTA_EXCEEDED") {
+        if (data.billing) {
+          billingStatus = data.billing;
+          renderBillingUI();
+        }
+        const quotaMsg =
+          data.error ||
+          "Starter plan limit reached (3/3 briefs used this month). Upgrade to Pro (₹199/mo).";
+        setStatus(quotaMsg, "alert");
+        openPricingModal(quotaMsg);
+        return;
+      }
       if (!response.ok) {
         throw new Error(data.error || `Request failed (${response.status})`);
       }
@@ -1427,7 +1469,8 @@
     if (workspaceBriefs.length === 0) {
       const empty = document.createElement("p");
       empty.className = "empty-tab-note";
-      empty.textContent = "No saved briefs yet. Paste a client message to generate your first brief.";
+      empty.textContent =
+        "No client briefs yet — paste a client message or click + New Client Brief to start";
       els.manageClientsList.appendChild(empty);
       return;
     }
@@ -1563,6 +1606,10 @@
         }
         renderManageClients();
       }
+      if (data.billing) {
+        billingStatus = data.billing;
+        renderBillingUI();
+      }
     } catch {
       // Ignore transient network errors when syncing drawer list.
     } finally {
@@ -1596,8 +1643,20 @@
           checked_deliverables: checkedDeliverables,
         }),
       });
-      if (!response.ok) return null;
       const data = await response.json();
+      if (response.status === 402 || data.code === "QUOTA_EXCEEDED") {
+        if (data.billing) {
+          billingStatus = data.billing;
+          renderBillingUI();
+        }
+        const quotaMsg =
+          data.error ||
+          "Starter plan limit reached (3/3 briefs used this month). Upgrade to Pro (₹199/mo).";
+        setStatus(quotaMsg, "alert");
+        openPricingModal(quotaMsg);
+        return null;
+      }
+      if (!response.ok) return null;
       if (data.brief && data.brief.brief_key) {
         activeBriefKey = data.brief.brief_key;
         activeBriefStatus = data.brief.status || activeBriefStatus;
@@ -1607,6 +1666,10 @@
       if (Array.isArray(data.briefs)) {
         workspaceBriefs = data.briefs;
         renderManageClients();
+      }
+      if (data.billing) {
+        billingStatus = data.billing;
+        renderBillingUI();
       }
       return data.brief || null;
     } catch {
@@ -1682,6 +1745,10 @@
       if (Array.isArray(data.briefs)) {
         workspaceBriefs = data.briefs;
       }
+      if (data.billing) {
+        billingStatus = data.billing;
+        renderBillingUI();
+      }
       if (forkAnalysis) {
         renderForks(forkAnalysis);
       }
@@ -1747,12 +1814,207 @@
     }, 240);
   }
 
+  function formatQuotaText(billing) {
+    if (!billing) return "Starter · 0/3 briefs used";
+    if (billing.monthly_limit !== null && billing.monthly_limit !== undefined) {
+      return `${billing.plan_name} · ${billing.monthly_used}/${billing.monthly_limit} briefs used`;
+    }
+    return `${billing.plan_name} · Unlimited (${billing.monthly_used} this month)`;
+  }
+
+  function renderBillingUI() {
+    const billing = billingStatus;
+    const quotaText = formatQuotaText(billing);
+    const exceeded = Boolean(billing && billing.quota_exceeded);
+    const tier = (billing && billing.plan_tier) || "starter";
+
+    if (els.drawerQuotaBar && els.drawerQuotaText) {
+      els.drawerQuotaText.textContent = quotaText;
+      els.drawerQuotaBar.classList.toggle("is-exceeded", exceeded);
+      if (els.drawerUpgradeBtn) {
+        els.drawerUpgradeBtn.hidden = !exceeded;
+      }
+    }
+
+    if (els.pricingQuotaSubtitle) {
+      els.pricingQuotaSubtitle.textContent = quotaText;
+    }
+
+    els.pricingTierCards.forEach((card) => {
+      card.classList.toggle("is-current", card.dataset.tier === tier);
+    });
+
+    els.pricingTierBtns.forEach((btn) => {
+      const btnTier = btn.dataset.upgradeTier;
+      if (btnTier === tier) {
+        btn.disabled = true;
+        btn.textContent = "Current Plan";
+      } else if (btnTier === "starter") {
+        btn.disabled = true;
+        btn.textContent = tier === "starter" ? "Current Plan" : "Free Tier";
+      } else if (btnTier === "pro") {
+        btn.disabled = tier === "studio";
+        btn.textContent = tier === "studio" ? "Included in Studio" : "Upgrade to Pro (₹199/mo)";
+      } else if (btnTier === "studio") {
+        btn.disabled = false;
+        btn.textContent = "Upgrade to Studio (₹499/mo)";
+      }
+    });
+  }
+
+  function openPricingModal(alertMessage = "") {
+    if (!els.pricingModal) return;
+    pricingModalOpen = true;
+    pendingOrder = null;
+    if (els.simulatedCheckoutBox) {
+      els.simulatedCheckoutBox.hidden = true;
+    }
+    if (els.pricingAlertBanner) {
+      if (alertMessage) {
+        els.pricingAlertBanner.textContent = alertMessage;
+        els.pricingAlertBanner.hidden = false;
+      } else {
+        els.pricingAlertBanner.textContent = "";
+        els.pricingAlertBanner.hidden = true;
+      }
+    }
+    renderBillingUI();
+    els.pricingModal.hidden = false;
+    if (els.pricingCloseBtn) {
+      els.pricingCloseBtn.focus();
+    }
+  }
+
+  function closePricingModal() {
+    if (!els.pricingModal) return;
+    pricingModalOpen = false;
+    pendingOrder = null;
+    if (els.simulatedCheckoutBox) {
+      els.simulatedCheckoutBox.hidden = true;
+    }
+    els.pricingModal.hidden = true;
+  }
+
+  function loadRazorpayCheckoutScript() {
+    if (typeof window.Razorpay === "function") {
+      return Promise.resolve();
+    }
+    if (razorpayScriptPromise) return razorpayScriptPromise;
+    razorpayScriptPromise = new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = "https://checkout.razorpay.com/v1/checkout.js";
+      script.async = true;
+      script.onload = () => resolve();
+      script.onerror = () => reject(new Error("Failed to load Razorpay Checkout."));
+      document.head.appendChild(script);
+    });
+    return razorpayScriptPromise;
+  }
+
+  async function verifyPlanUpgrade(verifyPayload) {
+    const response = await fetch("/api/billing/verify", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(verifyPayload),
+    });
+    const data = await response.json();
+    if (!response.ok) {
+      throw new Error(data.error || `Upgrade verification failed (${response.status})`);
+    }
+    if (data.billing) {
+      billingStatus = data.billing;
+      renderBillingUI();
+    }
+    closePricingModal();
+    setStatus(
+      `Upgraded to ${billingStatus ? billingStatus.plan_name : verifyPayload.plan_tier} plan. Unlimited briefs unlocked!`,
+      "accent"
+    );
+  }
+
+  async function startPlanUpgrade(targetTier) {
+    if (!targetTier || (targetTier !== "pro" && targetTier !== "studio")) return;
+    if (els.pricingAlertBanner) {
+      els.pricingAlertBanner.hidden = true;
+    }
+    els.pricingTierBtns.forEach((b) => {
+      b.disabled = true;
+    });
+
+    try {
+      const response = await fetch("/api/billing/create-order", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ plan_tier: targetTier }),
+      });
+      const orderData = await response.json();
+      if (!response.ok) {
+        throw new Error(orderData.error || `Order creation failed (${response.status})`);
+      }
+
+      if (orderData.mode === "razorpay" && orderData.key_id) {
+        await loadRazorpayCheckoutScript();
+        const rzp = new window.Razorpay({
+          key: orderData.key_id,
+          amount: orderData.amount,
+          currency: orderData.currency || "INR",
+          name: "BriefReady",
+          description: `${orderData.plan_name} Plan (₹${orderData.price_inr}/mo)`,
+          order_id: orderData.order_id,
+          handler: async (rzpResponse) => {
+            try {
+              await verifyPlanUpgrade({
+                mode: "razorpay",
+                plan_tier: targetTier,
+                razorpay_order_id: rzpResponse.razorpay_order_id,
+                razorpay_payment_id: rzpResponse.razorpay_payment_id,
+                razorpay_signature: rzpResponse.razorpay_signature,
+              });
+            } catch (err) {
+              if (els.pricingAlertBanner) {
+                els.pricingAlertBanner.textContent = err.message;
+                els.pricingAlertBanner.hidden = false;
+              }
+            }
+          },
+        });
+        rzp.open();
+        renderBillingUI();
+        return;
+      }
+
+      pendingOrder = orderData;
+      if (els.simulatedOrderId) {
+        els.simulatedOrderId.textContent = orderData.order_id;
+      }
+      if (els.simulatedCheckoutSummary) {
+        els.simulatedCheckoutSummary.textContent = `Simulated test checkout for ${orderData.plan_name} Plan (₹${orderData.price_inr}/mo). Confirm below to activate unlimited briefs in SQLite.`;
+      }
+      if (els.simulatedCheckoutBox) {
+        els.simulatedCheckoutBox.hidden = false;
+      }
+      renderBillingUI();
+      if (els.simulatedCheckoutConfirmBtn) {
+        els.simulatedCheckoutConfirmBtn.focus();
+      }
+    } catch (err) {
+      renderBillingUI();
+      if (els.pricingAlertBanner) {
+        els.pricingAlertBanner.textContent = err.message;
+        els.pricingAlertBanner.hidden = false;
+      }
+    }
+  }
+
   function initWorkspaceBriefs() {
     if (els.demoBootstrapEl) {
       try {
         const bootstrap = JSON.parse(els.demoBootstrapEl.textContent || "{}");
         if (bootstrap && Array.isArray(bootstrap.briefs)) {
           workspaceBriefs = bootstrap.briefs;
+        }
+        if (bootstrap && bootstrap.billing) {
+          billingStatus = bootstrap.billing;
         }
       } catch {
         workspaceBriefs = [];
@@ -1772,7 +2034,66 @@
       }
     }
     renderManageClients();
+    renderBillingUI();
     updateActiveBriefStatusUI();
+  }
+
+  if (els.pricingBtn) {
+    els.pricingBtn.addEventListener("click", () => openPricingModal());
+  }
+  if (els.drawerUpgradeBtn) {
+    els.drawerUpgradeBtn.addEventListener("click", () => {
+      closeDrawer();
+      openPricingModal(
+        "Starter plan limit reached (3/3 briefs used this month). Upgrade to Pro (₹199/mo) for unlimited briefs."
+      );
+    });
+  }
+  if (els.pricingCloseBtn) {
+    els.pricingCloseBtn.addEventListener("click", closePricingModal);
+  }
+  if (els.pricingModal) {
+    els.pricingModal.addEventListener("click", (event) => {
+      if (event.target === els.pricingModal) {
+        closePricingModal();
+      }
+    });
+  }
+  els.pricingTierBtns.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const tier = btn.dataset.upgradeTier;
+      if (tier === "pro" || tier === "studio") {
+        startPlanUpgrade(tier);
+      }
+    });
+  });
+  if (els.simulatedCheckoutCancelBtn) {
+    els.simulatedCheckoutCancelBtn.addEventListener("click", () => {
+      pendingOrder = null;
+      if (els.simulatedCheckoutBox) els.simulatedCheckoutBox.hidden = true;
+    });
+  }
+  if (els.simulatedCheckoutConfirmBtn) {
+    els.simulatedCheckoutConfirmBtn.addEventListener("click", async () => {
+      if (!pendingOrder) return;
+      els.simulatedCheckoutConfirmBtn.disabled = true;
+      els.simulatedCheckoutConfirmBtn.textContent = "Activating...";
+      try {
+        await verifyPlanUpgrade({
+          mode: "simulated",
+          plan_tier: pendingOrder.plan_tier,
+          order_id: pendingOrder.order_id,
+        });
+      } catch (err) {
+        if (els.pricingAlertBanner) {
+          els.pricingAlertBanner.textContent = err.message;
+          els.pricingAlertBanner.hidden = false;
+        }
+      } finally {
+        els.simulatedCheckoutConfirmBtn.disabled = false;
+        els.simulatedCheckoutConfirmBtn.textContent = "Confirm Test Upgrade";
+      }
+    });
   }
 
   if (els.workspaceDrawerBtn) {
@@ -1792,6 +2113,14 @@
   }
   if (els.newClientBriefBtn) {
     els.newClientBriefBtn.addEventListener("click", () => {
+      if (billingStatus && billingStatus.quota_exceeded) {
+        const msg =
+          "Starter plan limit reached (3/3 briefs used this month). Upgrade to Pro (₹199/mo) for unlimited briefs.";
+        closeDrawer();
+        setStatus(msg, "alert");
+        openPricingModal(msg);
+        return;
+      }
       resetWorkspaceForNewBrief(
         "Ready for a new client brief. All previous briefs remain saved in Workspace."
       );
@@ -1817,7 +2146,9 @@
   }
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
-      if (confirmDoneOpen) {
+      if (pricingModalOpen) {
+        closePricingModal();
+      } else if (confirmDoneOpen) {
         closeConfirmDoneModal();
       } else if (drawerOpen) {
         closeDrawer();

@@ -17,6 +17,9 @@
       <span class="brand-subtitle">Client Scoping Workspace</span>
     </div>
     <div class="topbar-meta">
+      <button type="button" id="pricing-btn" class="btn btn-secondary btn-compact">
+        Pricing
+      </button>
       <button
         type="button"
         id="workspace-drawer-btn"
@@ -286,6 +289,12 @@
       <button type="button" id="new-client-brief-btn" class="btn btn-primary drawer-new-btn">
         + New Client Brief
       </button>
+      <div id="drawer-quota-bar" class="drawer-quota-bar">
+        <span id="drawer-quota-text" class="drawer-quota-text"></span>
+        <button type="button" id="drawer-upgrade-btn" class="btn btn-secondary btn-compact" hidden>
+          Upgrade to Pro (₹199/mo)
+        </button>
+      </div>
     </div>
 
     <div class="drawer-section-head">
@@ -321,6 +330,105 @@
         <button type="button" id="confirm-done-submit-btn" class="btn btn-primary btn-compact">
           Yes, Mark as Done
         </button>
+      </div>
+    </div>
+  </div>
+
+  <div
+    id="pricing-modal"
+    class="confirm-modal-backdrop"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="pricing-modal-title"
+    hidden
+  >
+    <div class="pricing-modal">
+      <div class="pricing-modal-head">
+        <div>
+          <span class="step-tag">Plans &amp; Billing</span>
+          <h3 id="pricing-modal-title" class="confirm-modal-title">BriefReady Plans</h3>
+          <p id="pricing-quota-subtitle" class="card-description">
+            Starter · 0/3 briefs used this month
+          </p>
+        </div>
+        <button
+          type="button"
+          id="pricing-close-btn"
+          class="btn btn-subtle btn-compact drawer-close-btn"
+          aria-label="Close pricing modal"
+        >
+          ✕
+        </button>
+      </div>
+
+      <div id="pricing-alert-banner" class="status-banner is-alert" hidden></div>
+
+      <div class="pricing-grid" id="pricing-tiers-grid">
+        <article class="pricing-tier-card" data-tier="starter">
+          <div class="pricing-tier-top">
+            <h4 class="pricing-tier-name">Starter</h4>
+            <span class="pricing-tier-price">₹0<small>/mo</small></span>
+          </div>
+          <p class="pricing-tier-tagline">For trying out quote-locked scoping.</p>
+          <ul class="pricing-feature-list">
+            <li>Up to 3 briefs/month</li>
+            <li>PII masking &amp; Quote Gate</li>
+            <li>Parallel A/B forks</li>
+            <li>/share/&lt;slug&gt; lock link</li>
+          </ul>
+          <button type="button" class="btn btn-subtle btn-compact pricing-tier-btn" data-upgrade-tier="starter" disabled>
+            Current Plan
+          </button>
+        </article>
+
+        <article class="pricing-tier-card is-featured" data-tier="pro">
+          <div class="pricing-tier-top">
+            <h4 class="pricing-tier-name">Pro</h4>
+            <span class="pricing-tier-price">₹199<small>/mo</small></span>
+          </div>
+          <p class="pricing-tier-tagline">For active freelancers &amp; consultants.</p>
+          <ul class="pricing-feature-list">
+            <li>Unlimited briefs/month</li>
+            <li>Multi-client history</li>
+            <li>Branded PDF export</li>
+            <li>WhatsApp summary &amp; custom fork editor</li>
+          </ul>
+          <button type="button" class="btn btn-primary btn-compact pricing-tier-btn" data-upgrade-tier="pro">
+            Upgrade to Pro (₹199/mo)
+          </button>
+        </article>
+
+        <article class="pricing-tier-card" data-tier="studio">
+          <div class="pricing-tier-top">
+            <h4 class="pricing-tier-name">Studio</h4>
+            <span class="pricing-tier-price">₹499<small>/mo</small></span>
+          </div>
+          <p class="pricing-tier-tagline">For small agencies &amp; boutique studios.</p>
+          <ul class="pricing-feature-list">
+            <li>Everything in Pro</li>
+            <li>Domain scoping templates</li>
+            <li>Studio branding on exports</li>
+          </ul>
+          <button type="button" class="btn btn-secondary btn-compact pricing-tier-btn" data-upgrade-tier="studio">
+            Upgrade to Studio (₹499/mo)
+          </button>
+        </article>
+      </div>
+
+      <div id="simulated-checkout-box" class="simulated-checkout-box" hidden>
+        <div class="simulated-checkout-head">
+          <span class="step-tag">Test-Mode Checkout</span>
+          <span id="simulated-order-id" class="mono-tag"></span>
+        </div>
+        <p id="simulated-checkout-summary" class="confirm-modal-message"></p>
+        <div class="confirm-modal-actions">
+          <button type="button" id="simulated-checkout-cancel-btn" class="btn btn-subtle btn-compact">
+            Cancel
+          </button>
+          <button type="button" id="simulated-checkout-confirm-btn" class="btn btn-primary btn-compact">
+            Confirm Test Upgrade
+          </button>
+        </div>
       </div>
     </div>
   </div>
