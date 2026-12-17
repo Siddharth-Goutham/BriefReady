@@ -1,13 +1,15 @@
 from __future__ import annotations
 
+import os
 import re
 import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from app import create_app
-from reset_demo import reset_demo_target
+from reset_demo import reset_demo_target, resolve_reset_targets
 from services.demo_store import DEMO_ACCOUNT
 from services.llm_provider import LLMProvider, ProviderEndpoint
 from tests.test_exports import _sample_extraction, _sample_forks
@@ -118,6 +120,30 @@ class TestDemoReset(unittest.TestCase):
         row_match = re.search(r'<div[^>]*id="template-selector-row"[^>]*>', html, re.DOTALL)
         self.assertIsNotNone(row_match)
         self.assertIn("hidden", row_match.group(0))
+
+    def test_briefready_db_path_resolution_for_reset_and_app(self):
+        custom_db = Path(self.tmpdir.name) / "volume_data" / "briefready.db"
+        with patch.dict(
+            os.environ,
+            {"DATABASE_URL": "", "BRIEFREADY_DB_PATH": str(custom_db)},
+            clear=False,
+        ):
+            targets = resolve_reset_targets()
+            self.assertIn(str(custom_db), targets)
+            app = create_app()
+            client = app.test_client()
+            client.post("/api/auth/login", json=DEMO_ACCOUNT)
+            client.post(
+                "/api/billing/reset-plan", json={"plan_tier": "studio"}
+            )
+            client.post(
+                "/api/billing/company", json={"company_name": "Volume Studio"}
+            )
+
+            summary = reset_demo_target(str(custom_db))
+            self.assertEqual(summary["plan_tier"], "starter")
+            self.assertEqual(summary["company_name"], "")
+            self.assertEqual(summary["brief_count"], 0)
 
 
 if __name__ == "__main__":

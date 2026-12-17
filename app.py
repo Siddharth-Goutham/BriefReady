@@ -69,7 +69,7 @@ def create_app(
     )
     builder_graph = ParallelBuilderGraph(provider=provider)
     fork_engine = ForkEngine(top_n=3)
-    raw_db_url = str(app.config.get("DATABASE_URL", ""))
+    raw_db_url = str(app.config.get("DATABASE_URL") or os.getenv("BRIEFREADY_DB_PATH", "")).strip()
     if test_config and test_config.get("TESTING") and "DATABASE_URL" not in test_config:
         raw_db_url = "sqlite:///:memory:"
     db_path = resolve_sqlite_path(

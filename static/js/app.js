@@ -64,7 +64,6 @@
     tabPanels: Array.from(document.querySelectorAll(".tab-panel")),
     generateBtn: document.getElementById("generate-btn"),
     refineBtn: document.getElementById("refine-btn"),
-    clearBtn: document.getElementById("clear-btn"),
     loadSampleBtn: document.getElementById("load-sample-btn"),
     loadBakerySampleBtn: document.getElementById("load-bakery-sample-btn"),
     exportPdfBtn: document.getElementById("export-pdf-btn"),
@@ -1882,10 +1881,6 @@
     localStorage.removeItem(STORAGE_KEY);
     setStatus(statusMessage);
   }
-
-  els.clearBtn.addEventListener("click", () => {
-    resetWorkspaceForNewBrief("Cleared workspace.");
-  });
 
   els.hourlyRateInput.addEventListener("input", () => {
     if (isBriefImmutable()) return;
