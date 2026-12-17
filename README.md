@@ -1,6 +1,6 @@
 # BriefReady — Interactive Visual Fork
 
-> **By Team ShuGo (Siddharth Goutham)** · We Code Coders Round 3  
+> **By Team ShuGo (Siddharth Goutham)**  
 > Live Deployment: https://briefready-production-98d3caa0.up.railway.app
 
 BriefReady turns messy client WhatsApp threads, emails, and call notes into a **quote-verified scope brief**, **parallel A/B scope forks with live INR (`₹`) pricing**, a **zero-login `/share/<slug>` client confirmation link**, and **client-ready PDF & WhatsApp exports**—in seconds.
