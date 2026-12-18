@@ -23,15 +23,19 @@ def compute_extract_cache_key(
     *,
     model_signature: str = "",
     template_id: str | None = None,
+    refinement_revision: int = 0,
 ) -> str:
     """Compute a deterministic SHA-256 key for an extraction request."""
     normalized = normalize_message_for_hash(sanitized_text)
     tmpl = (template_id or "").strip().lower()
-    payload = (
-        f"extract:v1|tmpl:{tmpl}|{model_signature}|{normalized}"
-        if tmpl
-        else f"extract:v1|{model_signature}|{normalized}"
-    )
+    rev = max(0, int(refinement_revision or 0))
+    parts = ["extract:v1"]
+    if tmpl:
+        parts.append(f"tmpl:{tmpl}")
+    if rev:
+        parts.append(f"rev:{rev}")
+    parts.extend([model_signature, normalized])
+    payload = "|".join(parts)
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
@@ -44,10 +48,12 @@ def compute_forks_cache_key(
     hourly_rate: float,
     model_signature: str = "",
     template_id: str | None = None,
+    refinement_revision: int = 0,
 ) -> str:
     """Compute a deterministic SHA-256 key for a fork-generation request."""
     normalized = normalize_message_for_hash(sanitized_text)
     tmpl = (template_id or "").strip().lower()
+    rev = max(0, int(refinement_revision or 0))
     items_canonical = json.dumps(
         {
             "confirmed": confirmed,
@@ -58,11 +64,13 @@ def compute_forks_cache_key(
         sort_keys=True,
         ensure_ascii=False,
     )
-    payload = (
-        f"forks:v1|tmpl:{tmpl}|{model_signature}|{normalized}|{items_canonical}"
-        if tmpl
-        else f"forks:v1|{model_signature}|{normalized}|{items_canonical}"
-    )
+    parts = ["forks:v1"]
+    if tmpl:
+        parts.append(f"tmpl:{tmpl}")
+    if rev:
+        parts.append(f"rev:{rev}")
+    parts.extend([model_signature, normalized, items_canonical])
+    payload = "|".join(parts)
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
@@ -158,6 +166,30 @@ class ScopeCacheStore:
 
     def set_forks(self, cache_key: str, payload: dict[str, Any]) -> None:
         self._set("forks_cache", self._forks_mem, cache_key, payload)
+
+    def delete_extraction(self, cache_key: str) -> None:
+        """Evict a specific extraction cache key from memory and storage."""
+        if not cache_key:
+            return
+        with self._lock:
+            self._extract_mem.pop(cache_key, None)
+            with self._connect() as conn:
+                conn.execute(
+                    "DELETE FROM extraction_cache WHERE cache_key = ?",
+                    (cache_key,),
+                )
+
+    def delete_forks(self, cache_key: str) -> None:
+        """Evict a specific forks cache key from memory and storage."""
+        if not cache_key:
+            return
+        with self._lock:
+            self._forks_mem.pop(cache_key, None)
+            with self._connect() as conn:
+                conn.execute(
+                    "DELETE FROM forks_cache WHERE cache_key = ?",
+                    (cache_key,),
+                )
 
     def clear(self) -> None:
         """Clear cached extractions and forks from memory and database tables."""

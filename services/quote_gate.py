@@ -38,6 +38,18 @@ class QuoteGate:
         rejected_count = 0
 
         for item in extraction.confirmed:
+            if item.source == "refinement" and item.refinement_note:
+                # Refinement overrides never fabricate client quotes: keep a quote ONLY
+                # if verbatim in the original masked client message, else clear it.
+                if item.quote and is_verbatim_quote(item.quote, source_text):
+                    verified_confirmed.append(item.model_copy(update={"quote_verified": True}))
+                    verified_count += 1
+                else:
+                    verified_confirmed.append(
+                        item.model_copy(update={"quote": None, "quote_verified": False})
+                    )
+                continue
+
             if is_verbatim_quote(item.quote, source_text):
                 verified_confirmed.append(item.model_copy(update={"quote_verified": True}))
                 verified_count += 1

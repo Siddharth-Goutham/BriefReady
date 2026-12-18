@@ -225,7 +225,7 @@
           Checklist &amp; Qs
         </button>
         <button type="button" class="scope-tab" role="tab" data-tab="forks" aria-selected="false">
-          Forks
+          Forks<span id="forks-tab-stale-dot" class="tab-stale-dot" aria-hidden="true" hidden></span>
         </button>
         <button type="button" class="scope-tab is-active" role="tab" data-tab="draft" aria-selected="true">
           Brief Draft
@@ -408,6 +408,15 @@
               </div>
             </div>
 
+            <div id="forks-stale-banner" class="forks-stale-banner" role="status" hidden>
+              <span class="forks-stale-text">
+                Scope items were refined. Re-run forks to refresh scope options and INR totals.
+              </span>
+              <button type="button" id="rerun-stale-forks-btn" class="btn btn-secondary btn-compact">
+                Re-run Forks
+              </button>
+            </div>
+
             <div id="forks-list" class="forks-list"></div>
 
             <div id="forks-missing-note" class="forks-missing-note" hidden></div>
@@ -434,7 +443,10 @@
                 placeholder="Refine brief (e.g., Tighten scope to a 2-week MVP)"
                 aria-label="Refine Brief Instruction"
               />
-              <button type="button" id="refine-btn" class="btn btn-secondary btn-compact">Refine</button>
+              <button type="button" id="refine-btn" class="btn btn-secondary btn-compact">
+                <span class="btn-spinner is-teal" aria-hidden="true"></span>
+                <span id="refine-btn-label" class="btn-label">Refine</span>
+              </button>
             </div>
           </div>
         </section>

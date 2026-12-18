@@ -2761,3 +2761,48 @@ textarea:focus-visible {
     background: rgba(157, 190, 184, 0.28);
   }
 }
+
+/* Refine Override & Stale Forks Indicator */
+.extraction-item-refinement {
+  margin: 4px 0 0;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: var(--blue-bg);
+  border: 1px solid var(--blue-border);
+  color: var(--blue-text);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.forks-stale-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--amber-border);
+  background: var(--amber-bg);
+  color: var(--amber-text);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.forks-stale-banner[hidden] {
+  display: none;
+}
+
+.tab-stale-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-left: 6px;
+  border-radius: 999px;
+  background: var(--warm-coral);
+  vertical-align: middle;
+}
+
+.tab-stale-dot[hidden] {
+  display: none;
+}

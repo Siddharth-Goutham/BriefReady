@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 def _strip_text(value: str) -> str:
@@ -10,23 +10,41 @@ def _strip_text(value: str) -> str:
 
 
 class ConfirmedItem(BaseModel):
-    """A requirement or fact explicitly stated in the sanitized client message."""
+    """A requirement or fact explicitly stated in the sanitized client message or confirmed via refinement."""
 
     model_config = ConfigDict(extra="forbid")
 
     topic: str = Field(..., min_length=1, max_length=120)
     summary: str = Field(..., min_length=1, max_length=600)
-    quote: str = Field(..., min_length=1)
+    quote: str | None = None
     quote_verified: bool = True
     is_deliverable: bool = False
+    source: Literal["client", "refinement"] = "client"
+    refinement_note: str | None = Field(default=None, max_length=400)
 
-    @field_validator("topic", "summary", "quote")
+    @field_validator("topic", "summary")
     @classmethod
     def _non_blank(cls, v: str) -> str:
         cleaned = _strip_text(v)
         if not cleaned:
             raise ValueError("Field must not be blank.")
         return cleaned
+
+    @field_validator("quote", "refinement_note")
+    @classmethod
+    def _clean_optional_text(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        cleaned = _strip_text(v)
+        return cleaned or None
+
+    @model_validator(mode="after")
+    def _require_quote_for_client_source(self) -> "ConfirmedItem":
+        if self.source != "refinement" and not self.quote:
+            raise ValueError("Field `quote` must not be blank for client-sourced items.")
+        if self.source == "refinement" and not self.refinement_note and not self.quote:
+            raise ValueError("Refined items require a non-blank refinement_note or quote.")
+        return self
 
 
 class UnclearItem(BaseModel):

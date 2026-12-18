@@ -43,6 +43,9 @@
     forksErrorText: document.getElementById("forks-error-text"),
     retryForksBtn: document.getElementById("retry-forks-btn"),
     forksPanelContent: document.getElementById("forks-panel-content"),
+    forksStaleBanner: document.getElementById("forks-stale-banner"),
+    rerunStaleForksBtn: document.getElementById("rerun-stale-forks-btn"),
+    forksTabStaleDot: document.getElementById("forks-tab-stale-dot"),
     hourlyRateInput: document.getElementById("hourly-rate-input"),
     forksList: document.getElementById("forks-list"),
     forksMissingNote: document.getElementById("forks-missing-note"),
@@ -70,6 +73,7 @@
     generateBtn: document.getElementById("generate-btn"),
     generateBtnLabel: document.getElementById("generate-btn-label"),
     refineBtn: document.getElementById("refine-btn"),
+    refineBtnLabel: document.getElementById("refine-btn-label"),
     loadSampleBtn: document.getElementById("load-sample-btn"),
     loadBakerySampleBtn: document.getElementById("load-bakery-sample-btn"),
     exportPdfBtn: document.getElementById("export-pdf-btn"),
@@ -154,6 +158,7 @@
   let deleteForkInFlight = false;
   let pendingDeleteFork = null;
   let briefLoading = false;
+  let refineLoading = false;
   let forksLoading = false;
   let forksRequestSeq = 0;
   let pricingModalOpen = false;
@@ -506,6 +511,24 @@
     setBusy(briefLoading);
   }
 
+  function setRefineLoading(loading) {
+    refineLoading = Boolean(loading);
+    if (els.refineBtn) {
+      els.refineBtn.classList.toggle("is-loading", refineLoading);
+      els.refineBtn.setAttribute("aria-busy", String(refineLoading));
+      els.refineBtn.disabled = refineLoading || isBriefImmutable();
+    }
+    if (els.refineBtnLabel) {
+      els.refineBtnLabel.textContent = refineLoading ? "Refining..." : "Refine";
+    }
+    if (els.refineInstruction) {
+      els.refineInstruction.readOnly = refineLoading || isBriefImmutable();
+    }
+    if (els.generateBtn) {
+      els.generateBtn.disabled = refineLoading || briefLoading || isBriefImmutable();
+    }
+  }
+
   function setForksLoading(
     loading,
     message = "Comparing Lean, Typical, and Thorough builders for scope forks..."
@@ -714,6 +737,11 @@
 
     if (item.downgraded_from) {
       appendPill(head, `To be confirmed (was ${item.downgraded_from})`, "is-coral");
+    } else if (variant === "confirmed" && item.source === "refinement") {
+      appendPill(head, "Confirmed via Refine", "is-blue");
+      if (item.quote && item.quote_verified) {
+        appendPill(head, "Quote grounded", "is-confirmed");
+      }
     } else if (variant === "confirmed" && item.quote_verified) {
       appendPill(head, "Quote verified", "is-confirmed");
     } else if (variant !== "confirmed") {
@@ -730,6 +758,13 @@
     summary.className = "extraction-item-summary";
     summary.textContent = item.summary;
     card.appendChild(summary);
+
+    if (item.refinement_note) {
+      const refNote = document.createElement("p");
+      refNote.className = "extraction-item-refinement";
+      refNote.textContent = `Refinement override: ${item.refinement_note}`;
+      card.appendChild(refNote);
+    }
 
     if (item.question) {
       const question = document.createElement("p");
@@ -786,7 +821,7 @@
   function renderDeliverables(confirmed) {
     els.deliverablesList.innerHTML = "";
     const verifiedConfirmed = (confirmed || []).filter(
-      (item) => item && item.quote_verified !== false
+      (item) => item && (item.quote_verified !== false || item.source === "refinement")
     );
     const flagged = verifiedConfirmed.filter((item) => item.is_deliverable);
     const deliverables = flagged.length > 0 ? flagged : verifiedConfirmed;
@@ -1390,10 +1425,19 @@
       els.forksPanelContent.hidden = true;
       els.forksList.innerHTML = "";
       els.forksMissingNote.hidden = true;
+      if (els.forksStaleBanner) els.forksStaleBanner.hidden = true;
+      if (els.forksTabStaleDot) els.forksTabStaleDot.hidden = true;
       return;
     }
 
     forkAnalysis = analysis;
+    const forksAreStale = Boolean(!isLocked && analysis.is_stale);
+    if (els.forksStaleBanner) {
+      els.forksStaleBanner.hidden = !forksAreStale;
+    }
+    if (els.forksTabStaleDot) {
+      els.forksTabStaleDot.hidden = !forksAreStale;
+    }
     if (analysis.hourly_rate) {
       els.hourlyRateInput.value = analysis.hourly_rate;
     }
@@ -1774,6 +1818,7 @@
           missing: extractionPayload.extraction.missing || [],
           hourly_rate: getHourlyRate(),
           template_id: isStudioPlan() ? selectedTemplateId : null,
+          refinement_revision: (extractionPayload && extractionPayload.refinement_revision) || 0,
           bypass_cache: bypassCache,
         }),
       });
@@ -1782,6 +1827,7 @@
       if (!response.ok) {
         throw new Error(data.error || `Request failed (${response.status})`);
       }
+      data.is_stale = false;
       setForksLoading(false);
       renderForks(data);
       saveDraft();
@@ -1891,9 +1937,10 @@
   }
 
   async function handleRefine() {
+    if (refineLoading || briefLoading || isBriefImmutable()) return;
     const instruction = els.refineInstruction.value.trim();
     const currentBrief = els.briefContent.value.trim();
-    if (!currentBrief) {
+    if (!currentBrief && !(lastExtraction && lastExtraction.extraction)) {
       setStatus("Generate or paste a brief draft before refining.", "alert");
       return;
     }
@@ -1903,8 +1950,17 @@
       return;
     }
 
-    setBusy(true);
-    setStatus("Refining scope brief...", "accent");
+    if (persistTimer) {
+      clearTimeout(persistTimer);
+      persistTimer = null;
+    }
+    if (forksPersistTimer) {
+      clearTimeout(forksPersistTimer);
+      forksPersistTimer = null;
+    }
+
+    setRefineLoading(true);
+    setStatus("Refining scope & updating items...", "accent");
 
     try {
       const response = await fetch("/api/brief", {
@@ -1914,23 +1970,60 @@
           prompt: instruction,
           parent_content: currentBrief,
           branch_label: "Client Scope Refinement",
+          brief_key: activeBriefKey,
+          project_title: els.briefTitle.value.trim() || "Client Project Brief",
+          sanitized_text:
+            (lastExtraction && lastExtraction.sanitized_text) ||
+            els.clientMessage.value.trim(),
+          extraction: lastExtraction ? lastExtraction.extraction : null,
+          refinement_revision: (lastExtraction && lastExtraction.refinement_revision) || 0,
+          template_id: isStudioPlan() ? selectedTemplateId : null,
+          hourly_rate: getHourlyRate(),
         }),
       });
       const data = await response.json();
+      if (response.status === 409 || data.code === "BRIEF_IMMUTABLE") {
+        await syncShareStatus();
+        await refreshWorkspaceBriefs();
+        throw new Error(data.error || "Cannot refine a locked or completed brief.");
+      }
       if (!response.ok) {
         throw new Error(data.error || `Request failed (${response.status})`);
       }
 
-      els.briefContent.value = toPlainBriefText(data.content);
+      els.briefContent.value = toPlainBriefText(data.content || data.brief_markdown || "");
       els.refineInstruction.value = "";
-      updateShareButtonState();
-      saveDraft();
-      await persistCurrentBriefToServer();
-      setStatus("Brief updated.");
+      if (data.extraction_payload) {
+        renderExtraction(data.extraction_payload);
+      }
+      if (forkAnalysis) {
+        forkAnalysis = { ...forkAnalysis, is_stale: true };
+        renderForks(forkAnalysis);
+      }
+      if (data.brief && data.brief.brief_key) {
+        activeBriefKey = data.brief.brief_key;
+        activeBriefStatus = data.brief.status || activeBriefStatus;
+        if (Array.isArray(data.briefs)) {
+          workspaceBriefs = data.briefs;
+          renderManageClients();
+        }
+        updateShareButtonState();
+        saveDraft();
+      } else {
+        updateShareButtonState();
+        saveDraft();
+        await persistCurrentBriefToServer();
+      }
+      setStatus(
+        data.extraction_payload
+          ? "Brief & scope items updated."
+          : "Brief updated.",
+        "accent"
+      );
     } catch (err) {
       setStatus(`Unable to refine brief: ${err.message}`, "alert");
     } finally {
-      setBusy(false);
+      setRefineLoading(false);
     }
   }
 
@@ -2316,6 +2409,14 @@
       runForkAnalysis(lastExtraction, { bypassCache: true });
     }
   });
+
+  if (els.rerunStaleForksBtn) {
+    els.rerunStaleForksBtn.addEventListener("click", () => {
+      if (lastExtraction && !isBriefImmutable()) {
+        runForkAnalysis(lastExtraction, { bypassCache: true });
+      }
+    });
+  }
 
   els.appendForksBtn.addEventListener("click", () => {
     if (!forkAnalysis || !Array.isArray(forkAnalysis.forks)) return;
@@ -3305,10 +3406,16 @@
         if (matched.share_data) {
           lockedShareData = matched.share_data;
         }
+        if (matched.extraction_payload) {
+          lastExtraction = matched.extraction_payload;
+        }
+        if (matched.brief_draft) {
+          els.briefContent.value = toPlainBriefText(matched.brief_draft);
+        }
         if (matched.fork_analysis) {
           forkAnalysis = matched.fork_analysis;
-          saveDraft();
         }
+        saveDraft();
         if (lastExtraction) renderExtraction(lastExtraction);
         if (forkAnalysis) renderForks(forkAnalysis);
         applyWorkspaceLockReadOnlyState();

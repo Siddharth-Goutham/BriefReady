@@ -1292,6 +1292,466 @@ vm.runInNewContext(fs.readFileSync("static/js/app.js", "utf8"), ctx);
         )
         self.assertIn("NODE_LOADING_STATES_OK", proc.stdout)
 
+    def test_refine_reconciles_unclear_and_missing_without_fabricating_quotes_and_updates_ui(self):
+        from services.scope_cache import compute_extract_cache_key
+
+        self._login()
+        raw_message = "Need a 2 kg vanilla cake. Not sure yet about 12 matching cupcakes."
+        initial_extraction = {
+            "project_title": "Birthday Cake Order",
+            "confirmed": [
+                {
+                    "topic": "Birthday Cake",
+                    "summary": "2 kg vanilla cake",
+                    "quote": "2 kg vanilla cake",
+                    "quote_verified": True,
+                    "is_deliverable": True,
+                }
+            ],
+            "unclear": [
+                {
+                    "topic": "Cupcakes",
+                    "summary": "Uncertain about 12 matching cupcakes",
+                    "question": "Should we include 12 matching cupcakes?",
+                    "quote": "Not sure yet about 12 matching cupcakes",
+                    "quote_verified": True,
+                }
+            ],
+            "missing": [
+                {
+                    "topic": "Delivery Location",
+                    "summary": "Pickup vs delivery address not shared",
+                    "question": "Will you pick up or need delivery?",
+                    "quote": None,
+                    "quote_verified": False,
+                }
+            ],
+        }
+        initial_payload = {
+            "project_title": "Birthday Cake Order",
+            "brief_markdown": "CONFIRMED SCOPE\n• Birthday Cake: 2 kg vanilla cake",
+            "sanitized_text": raw_message,
+            "refinement_revision": 0,
+            "extraction": initial_extraction,
+            "quote_gate": {"verified_count": 2, "downgraded_count": 0, "rejected_count": 0, "events": []},
+            "guard": {"original_length": len(raw_message), "sanitized_length": len(raw_message), "emails_masked": 0, "phones_masked": 0},
+        }
+
+        # Seed rev=0 cache entry and save workspace brief with forks
+        cache_store = self.app.extensions["scope_cache"]
+        provider = self.app.extensions["llm_provider"]
+        model_sig = f"{provider.primary.model}|{provider.fallback.model}"
+        rev0_key = compute_extract_cache_key(
+            raw_message, model_signature=model_sig, template_id=None, refinement_revision=0
+        )
+        cache_store.set_extraction(rev0_key, initial_payload)
+        self.assertIsNotNone(cache_store.get_extraction(rev0_key))
+
+        save_res = self.client.post(
+            "/api/workspace/briefs",
+            json={
+                "project_title": "Birthday Cake Order",
+                "client_message": raw_message,
+                "brief_draft": initial_payload["brief_markdown"],
+                "extraction_payload": initial_payload,
+                "fork_analysis": _sample_forks(),
+                "hourly_rate": 1000,
+                "domain": "product_order",
+            },
+        )
+        self.assertEqual(save_res.status_code, 200)
+        brief_key = save_res.get_json()["brief"]["brief_key"]
+
+        # 1. Refine an Unclear item -> moves Cupcakes to Confirmed without fake quote & evicts stale rev=0 cache
+        refine_res = self.client.post(
+            "/api/brief",
+            json={
+                "prompt": "12 cupcakes confirmed by the client",
+                "parent_content": initial_payload["brief_markdown"],
+                "branch_label": "Client Scope Refinement",
+                "brief_key": brief_key,
+                "sanitized_text": raw_message,
+                "extraction": initial_extraction,
+                "refinement_revision": 0,
+                "hourly_rate": 1000,
+            },
+        )
+        self.assertEqual(refine_res.status_code, 200)
+        refined = refine_res.get_json()
+        self.assertEqual(refined["refinement_revision"], 1)
+        self.assertTrue(refined["forks_stale"])
+
+        ext = refined["extraction_payload"]["extraction"]
+        self.assertEqual(len(ext["unclear"]), 0, "Cupcakes must be removed from Unclear")
+        self.assertEqual(len(ext["confirmed"]), 2, "Cupcakes must move into Confirmed")
+
+        cupcakes_item = next(c for c in ext["confirmed"] if c["topic"] == "Cupcakes")
+        self.assertEqual(cupcakes_item["source"], "refinement")
+        self.assertEqual(cupcakes_item["refinement_note"], "12 cupcakes confirmed by the client")
+        self.assertEqual(cupcakes_item["quote"], "Not sure yet about 12 matching cupcakes")
+        self.assertTrue(cupcakes_item["quote_verified"])
+        self.assertNotIn(
+            "12 cupcakes confirmed by the client",
+            cupcakes_item["quote"] or "",
+        )
+
+        # Stale rev=0 extraction cache was evicted
+        self.assertIsNone(cache_store.get_extraction(rev0_key))
+
+        # 2. Refine a Missing item -> moves Delivery Location to Confirmed with quote=None (no fake quote)
+        refine_missing_res = self.client.post(
+            "/api/brief",
+            json={
+                "prompt": "Confirmed home delivery to Indiranagar",
+                "parent_content": refined["content"],
+                "brief_key": brief_key,
+                "sanitized_text": raw_message,
+                "extraction": ext,
+                "refinement_revision": refined["refinement_revision"],
+                "hourly_rate": 1000,
+            },
+        )
+        self.assertEqual(refine_missing_res.status_code, 200)
+        refined2 = refine_missing_res.get_json()
+        self.assertEqual(refined2["refinement_revision"], 2)
+        ext2 = refined2["extraction_payload"]["extraction"]
+        self.assertEqual(len(ext2["missing"]), 0)
+        self.assertEqual(len(ext2["confirmed"]), 3)
+        delivery_item = next(c for c in ext2["confirmed"] if c["topic"] == "Delivery Location")
+        self.assertEqual(delivery_item["source"], "refinement")
+        self.assertEqual(delivery_item["refinement_note"], "Confirmed home delivery to Indiranagar")
+        self.assertIsNone(delivery_item["quote"])
+        self.assertFalse(delivery_item["quote_verified"])
+
+        # 3. Survives reload from SQLite workspace endpoint
+        reloaded = self.client.get(f"/api/workspace/briefs/{brief_key}").get_json()["brief"]
+        reloaded_ext = reloaded["extraction_payload"]["extraction"]
+        self.assertEqual(len(reloaded_ext["unclear"]), 0)
+        self.assertEqual(len(reloaded_ext["missing"]), 0)
+        self.assertEqual(len(reloaded_ext["confirmed"]), 3)
+        self.assertTrue(reloaded["fork_analysis"]["is_stale"])
+        self.assertEqual(reloaded["extraction_payload"]["refinement_revision"], 2)
+
+        # 4. Frontend DOM & tab-switching + reload test via Node VM
+        node_bin = shutil.which("node")
+        if not node_bin:
+            self.skipTest("node runtime unavailable")
+
+        script = r"""
+const assert = require("assert");
+const fs = require("fs");
+const vm = require("vm");
+
+function makeClassList() {
+  const classes = new Set();
+  return {
+    add(...names) { names.forEach((n) => classes.add(n)); },
+    remove(...names) { names.forEach((n) => classes.delete(n)); },
+    toggle(name, force) {
+      if (force === undefined) {
+        if (classes.has(name)) classes.delete(name);
+        else classes.add(name);
+      } else if (force) classes.add(name);
+      else classes.delete(name);
+    },
+    contains(name) { return classes.has(name); },
+  };
+}
+
+const byId = new Map();
+function makeNode(tag, id = "") {
+  const listeners = {};
+  const node = {
+    tagName: tag.toUpperCase(),
+    id,
+    _className: "",
+    _text: "",
+    value: "",
+    type: "",
+    checked: false,
+    disabled: false,
+    readOnly: false,
+    hidden: false,
+    dataset: {},
+    style: {},
+    attributes: {},
+    children: [],
+    parentNode: null,
+    classList: makeClassList(),
+    set className(v) {
+      this._className = String(v || "");
+      this.classList = makeClassList();
+      this._className.split(/\s+/).filter(Boolean).forEach((c) => this.classList.add(c));
+    },
+    get className() { return this._className; },
+    append(...kids) {
+      for (const k of kids) {
+        if (typeof k === "string") this.children.push({ tagName: "#TEXT", textContent: k, children: [] });
+        else this.appendChild(k);
+      }
+    },
+    appendChild(k) { k.parentNode = this; this.children.push(k); return k; },
+    addEventListener(evt, fn) {
+      if (!listeners[evt]) listeners[evt] = [];
+      listeners[evt].push(fn);
+    },
+    dispatchEvent(evtObj) {
+      const event = typeof evtObj === "string" ? { type: evtObj } : evtObj;
+      if (!event.target) event.target = this;
+      if (!event.stopPropagation) event.stopPropagation = () => {};
+      if (!event.preventDefault) event.preventDefault = () => {};
+      (listeners[event.type] || []).forEach((fn) => fn(event));
+    },
+    click() { this.dispatchEvent({ type: "click", target: this }); },
+    focus() {},
+    setAttribute(k, v) { this.attributes[k] = String(v); },
+    getAttribute(k) { return this.attributes[k] ?? null; },
+    removeAttribute(k) { delete this.attributes[k]; },
+    contains() { return true; },
+    querySelector() { return null; },
+    querySelectorAll() { return []; },
+    set textContent(v) { this._text = String(v ?? ""); this.children = []; },
+    get textContent() {
+      if (this.children.length) return this._text + this.children.map((c) => c.textContent).join(" ");
+      return this._text;
+    },
+    set innerHTML(v) { if (!v) { this.children = []; this._text = ""; } },
+  };
+  return node;
+}
+function ensureEl(id, tag = "div") {
+  if (!byId.has(id)) byId.set(id, makeNode(tag, id));
+  return byId.get(id);
+}
+
+const tabs = ["overview", "breakdown", "checklist", "forks", "draft"].map((name) => {
+  const b = makeNode("button");
+  b.className = "scope-tab";
+  b.dataset.tab = name;
+  return b;
+});
+const tabPanels = ["overview", "breakdown", "checklist", "forks", "draft"].map((name) => {
+  const p = makeNode("section");
+  p.className = "tab-panel";
+  p.dataset.panel = name;
+  p.hidden = name !== "draft";
+  return p;
+});
+
+const rawMsg = "Need a 2 kg vanilla cake. Not sure yet about 12 matching cupcakes.";
+const initialPayload = {
+  project_title: "Birthday Cake Order",
+  brief_markdown: "CONFIRMED SCOPE\n• Birthday Cake: 2 kg vanilla cake",
+  sanitized_text: rawMsg,
+  refinement_revision: 0,
+  extraction: {
+    project_title: "Birthday Cake Order",
+    confirmed: [{ topic: "Birthday Cake", summary: "2 kg vanilla cake", quote: "2 kg vanilla cake", quote_verified: true, is_deliverable: true }],
+    unclear: [{ topic: "Cupcakes", summary: "Uncertain about 12 matching cupcakes", question: "Include cupcakes?", quote: "Not sure yet about 12 matching cupcakes", quote_verified: true }],
+    missing: [],
+  },
+  quote_gate: { verified_count: 2, downgraded_count: 0, rejected_count: 0, events: [] },
+  guard: { emails_masked: 0, phones_masked: 0 },
+};
+
+const initialBrief = {
+  brief_key: "brief-cake-1",
+  project_title: "Birthday Cake Order",
+  status: "draft",
+  client_message: rawMsg,
+  brief_draft: initialPayload.brief_markdown,
+  extraction_payload: initialPayload,
+  fork_analysis: {
+    domain: "product_order",
+    hourly_rate: 1000,
+    forks: [{
+      rank: 1,
+      slot: "admin_editing",
+      title: "Dietary & Add-On Options",
+      slot_label: "Dietary & Add-On Options",
+      included: true,
+      option_a: { option: "static_code", label: "Standard", hours: 2, cost: 2000 },
+      option_b: { option: "basic_cms", label: "Custom Cupcakes", hours: 5, cost: 5000 },
+      hours_swing: 3,
+      cost_swing: 3000,
+    }],
+  },
+};
+
+const refinedPayload = JSON.parse(JSON.stringify(initialPayload));
+refinedPayload.refinement_revision = 1;
+refinedPayload.extraction.unclear = [];
+refinedPayload.extraction.confirmed.push({
+  topic: "Cupcakes",
+  summary: "12 cupcakes confirmed by the client",
+  quote: "Not sure yet about 12 matching cupcakes",
+  quote_verified: true,
+  is_deliverable: true,
+  source: "refinement",
+  refinement_note: "12 cupcakes confirmed by the client",
+});
+const refinedBriefText = "CONFIRMED SCOPE\n• Birthday Cake: 2 kg vanilla cake\n• Cupcakes: 12 cupcakes confirmed by the client";
+const updatedBrief = {
+  ...initialBrief,
+  brief_draft: refinedBriefText,
+  extraction_payload: refinedPayload,
+  fork_analysis: { ...initialBrief.fork_analysis, is_stale: true },
+};
+
+ensureEl("confirm-delete-fork-modal").hidden = true;
+ensureEl("confirm-done-modal").hidden = true;
+ensureEl("pricing-modal").hidden = true;
+ensureEl("profile-modal").hidden = true;
+ensureEl("forks-stale-banner").hidden = true;
+ensureEl("forks-tab-stale-dot").hidden = true;
+ensureEl("brief-loading-panel").hidden = true;
+ensureEl("forks-loading-skeleton").hidden = true;
+ensureEl("hourly-rate-input", "input").value = "1000";
+ensureEl("client-message", "textarea").dataset.maxChars = "8000";
+ensureEl("brief-content", "textarea").value = initialPayload.brief_markdown;
+ensureEl("refine-btn-label").textContent = "Refine";
+
+ensureEl("demo-bootstrap-data", "script").textContent = JSON.stringify({
+  user_email: "demo@briefready.in",
+  workspace_token: "demo-workspace-briefready",
+  briefs: [initialBrief],
+  billing: { plan_tier: "starter", plan_name: "Starter", monthly_used: 1, monthly_limit: 3, quota_exceeded: false },
+  templates: [],
+});
+
+const storageMap = new Map();
+storageMap.set("briefready.client_scope.v5", JSON.stringify({
+  clientMessage: rawMsg,
+  briefTitle: "Birthday Cake Order",
+  briefContent: initialPayload.brief_markdown,
+  extractionPayload: initialPayload,
+  forkAnalysis: initialBrief.fork_analysis,
+  activeBriefKey: "brief-cake-1",
+  activeBriefStatus: "draft",
+}));
+
+let refineDeferred = null;
+function mockFetch(url, opts = {}) {
+  if (url === "/api/brief") {
+    return new Promise((resolve) => {
+      refineDeferred = () => {
+        resolve({
+          ok: true,
+          status: 200,
+          async json() {
+            return {
+              content: refinedBriefText,
+              brief_markdown: refinedBriefText,
+              extraction_payload: refinedPayload,
+              refinement_revision: 1,
+              forks_stale: true,
+              brief: updatedBrief,
+              briefs: [updatedBrief],
+            };
+          },
+        });
+      };
+    });
+  }
+  return Promise.resolve({ ok: true, status: 200, async json() { return { forks: updatedBrief.fork_analysis.forks, domain: "product_order", hourly_rate: 1000 }; } });
+}
+
+function buildCtx() {
+  const ctx = {
+    window: {},
+    document: {
+      body: makeNode("body"),
+      visibilityState: "visible",
+      getElementById(id) { return ensureEl(id); },
+      querySelectorAll(sel) {
+        if (sel === ".scope-tab") return tabs;
+        if (sel === ".tab-panel") return tabPanels;
+        return [];
+      },
+      createElement(tag) { return makeNode(tag); },
+      createTextNode(t) { return { tagName: "#TEXT", textContent: String(t ?? ""), children: [] }; },
+      contains() { return true; },
+      addEventListener() {},
+    },
+    localStorage: {
+      getItem(k) { return storageMap.has(k) ? storageMap.get(k) : null; },
+      setItem(k, v) { storageMap.set(k, String(v)); },
+      removeItem(k) { storageMap.delete(k); },
+    },
+    fetch: mockFetch,
+    setTimeout,
+    clearTimeout,
+    setInterval: () => 1,
+    clearInterval: () => {},
+    requestAnimationFrame: (fn) => fn(),
+    console,
+    URL: { createObjectURL: () => "blob:1", revokeObjectURL: () => {} },
+  };
+  ctx.window = ctx;
+  vm.runInNewContext(fs.readFileSync("static/js/fork_previews.js", "utf8"), ctx);
+  vm.runInNewContext(fs.readFileSync("static/js/app.js", "utf8"), ctx);
+}
+
+buildCtx();
+
+(async () => {
+  // Confirm Cupcakes starts under Unclear
+  assert.ok(ensureEl("extraction-groups").textContent.includes("Unclear (To Be Confirmed) (1)"));
+  assert.ok(ensureEl("extraction-groups").textContent.includes("Confirmed (1)"));
+
+  ensureEl("refine-instruction").value = "12 cupcakes confirmed by the client";
+  ensureEl("refine-btn").click();
+  assert.strictEqual(ensureEl("refine-btn").disabled, true);
+  assert.strictEqual(ensureEl("refine-btn-label").textContent, "Refining...");
+
+  refineDeferred();
+  await new Promise((r) => setTimeout(r, 25));
+
+  assert.strictEqual(ensureEl("refine-btn").disabled, false);
+  assert.strictEqual(ensureEl("refine-btn-label").textContent, "Refine");
+  assert.ok(ensureEl("extraction-groups").textContent.includes("Confirmed (2)"));
+  assert.ok(!ensureEl("extraction-groups").textContent.includes("Unclear (To Be Confirmed)"));
+  assert.ok(ensureEl("extraction-groups").textContent.includes("Confirmed via Refine"));
+  assert.ok(ensureEl("deliverables-list").textContent.includes("Cupcakes"));
+  assert.strictEqual(ensureEl("forks-stale-banner").hidden, false);
+  assert.strictEqual(ensureEl("forks-tab-stale-dot").hidden, false);
+
+  // Switching across all tabs preserves reconciled state and never reverts to Unclear
+  tabs.find((t) => t.dataset.tab === "forks").click();
+  tabs.find((t) => t.dataset.tab === "checklist").click();
+  tabs.find((t) => t.dataset.tab === "breakdown").click();
+  assert.ok(ensureEl("extraction-groups").textContent.includes("Confirmed (2)"));
+  assert.ok(!ensureEl("extraction-groups").textContent.includes("Unclear (To Be Confirmed)"));
+
+  // Reloading workspace with DB snapshot preserves Confirmed (2) & stale forks indicator
+  ensureEl("demo-bootstrap-data").textContent = JSON.stringify({
+    user_email: "demo@briefready.in",
+    workspace_token: "demo-workspace-briefready",
+    briefs: [updatedBrief],
+    billing: { plan_tier: "starter", plan_name: "Starter", monthly_used: 1, monthly_limit: 3, quota_exceeded: false },
+    templates: [],
+  });
+  buildCtx();
+  assert.ok(ensureEl("extraction-groups").textContent.includes("Confirmed (2)"));
+  assert.ok(!ensureEl("extraction-groups").textContent.includes("Unclear (To Be Confirmed)"));
+  assert.strictEqual(ensureEl("forks-stale-banner").hidden, false);
+
+  process.stdout.write("NODE_REFINE_RECONCILE_OK");
+})();
+"""
+        proc = subprocess.run(
+            [node_bin, "-e", script],
+            cwd=str(Path(__file__).resolve().parent.parent),
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(
+            proc.returncode,
+            0,
+            f"Node refine harness failed:\nSTDOUT: {proc.stdout}\nSTDERR: {proc.stderr}",
+        )
+        self.assertIn("NODE_REFINE_RECONCILE_OK", proc.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -217,7 +217,7 @@ Run the full unit/integration test suite (uses isolated temporary SQLite databas
 ```bash
 python -m unittest discover -s tests -v
 ```
-Current suite covers **61 tests** across:
+Current suite covers **62 tests** across:
 - `tests/test_app.py` (routes, `/health`, `Config.llm_status()` whitespace stripping, auth redirect, ProxyFix HTTPS share URLs)
 - `tests/test_guard_and_gate.py` (PII masking, untrusted block escaping, Quote Gate verification, cache persistence)
 - `tests/test_forks.py` (10 slots, INR effort calculation, retries, fallback)
@@ -226,7 +226,7 @@ Current suite covers **61 tests** across:
 - `tests/test_workspace_drawer.py` (drawer lifecycle, status transitions, `Mark as Done`)
 - `tests/test_billing_and_quota.py` (Starter 3-brief cap, `Done` quota counting, Razorpay HMAC & simulated upgrade, test-mode plan reset)
 - `tests/test_exports.py` (Starter `403` export gating, Pro/Studio PDF & WhatsApp exports, `Prepared by:` PDF line)
-- `tests/test_phase3.py` (Domain templates gating & end-to-end `template_id` cache/routing isolation, inline fork editor + delete confirmation modal & `/share/<slug>` sync, loading spinners/shimmer states, Studio brand header & export branding)
+- `tests/test_phase3.py` (Domain templates gating & end-to-end `template_id` cache/routing isolation, inline fork editor + delete confirmation modal & `/share/<slug>` sync, loading spinners/shimmer states, Refine scope reconciliation, Studio brand header & export branding)
 - `tests/test_reset_demo.py` (`reset_demo.py` wipe & `BRIEFREADY_DB_PATH` resolution)
 
 Check client JavaScript syntax (with Node.js installed):

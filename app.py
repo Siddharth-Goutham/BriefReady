@@ -34,7 +34,7 @@ from services.fork_engine import ForkEngine
 from services.input_guard import InputGuard, InputGuardError
 from services.llm_provider import LLMProvider, LLMProviderError
 from services.quote_gate import QuoteGate
-from services.schemas import ConfirmedItem, MissingItem, UnclearItem
+from services.schemas import ConfirmedItem, ExtractionResult, MissingItem, UnclearItem
 from services.scope_cache import (
     ScopeCacheStore,
     compute_extract_cache_key,
@@ -879,10 +879,15 @@ def create_app(
             return jsonify({"error": str(exc)}), 400
 
         model_sig = f"{active_provider.primary.model}|{active_provider.fallback.model}"
+        try:
+            refinement_revision = max(0, int(payload.get("refinement_revision") or 0))
+        except (TypeError, ValueError):
+            refinement_revision = 0
         cache_key = compute_extract_cache_key(
             guarded.sanitized_text,
             model_signature=model_sig,
             template_id=raw_template_id,
+            refinement_revision=refinement_revision,
         )
 
         if not bypass_cache:
@@ -893,6 +898,7 @@ def create_app(
                         **cached,
                         "sanitized_text": guarded.sanitized_text,
                         "template_id": raw_template_id,
+                        "refinement_revision": cached.get("refinement_revision", refinement_revision),
                         "guard": {
                             "original_length": guarded.original_length,
                             "sanitized_length": guarded.sanitized_length,
@@ -917,6 +923,7 @@ def create_app(
             "brief_markdown": result.brief_markdown,
             "sanitized_text": result.sanitized.sanitized_text,
             "template_id": raw_template_id,
+            "refinement_revision": refinement_revision,
             "extraction": result.gate_result.extraction.model_dump(),
             "quote_gate": {
                 "verified_count": result.gate_result.verified_count,
@@ -963,6 +970,220 @@ def create_app(
                 return jsonify({"error": str(exc)}), 400
 
         branch_label = (payload.get("branch_label") or "").strip() or None
+
+        raw_extraction_container = payload.get("extraction_payload")
+        raw_extraction_block = (
+            payload.get("extraction")
+            or payload.get("current_extraction")
+            or (
+                raw_extraction_container.get("extraction")
+                if isinstance(raw_extraction_container, dict)
+                else None
+            )
+        )
+        if raw_extraction_block is not None:
+            token = session.get("workspace_token")
+            brief_key = (payload.get("brief_key") or "").strip() or None
+            existing_brief = (
+                demo_store.get_brief(token, brief_key) if (token and brief_key) else None
+            )
+            if existing_brief:
+                share_data = existing_brief.get("share_data") or {}
+                if existing_brief.get("status") in ("done", "locked") or share_data.get(
+                    "locked_at"
+                ):
+                    return (
+                        jsonify(
+                            {
+                                "error": "Cannot refine a locked or completed brief.",
+                                "code": "BRIEF_IMMUTABLE",
+                            }
+                        ),
+                        409,
+                    )
+
+            try:
+                current_extraction = ExtractionResult.model_validate(raw_extraction_block)
+            except Exception as exc:  # noqa: BLE001
+                return jsonify({"error": f"Invalid extraction state: {exc}"}), 400
+
+            original_source = (
+                payload.get("sanitized_text")
+                or (
+                    raw_extraction_container.get("sanitized_text")
+                    if isinstance(raw_extraction_container, dict)
+                    else None
+                )
+                or (
+                    existing_brief.get("extraction_payload", {}).get("sanitized_text")
+                    if existing_brief and isinstance(existing_brief.get("extraction_payload"), dict)
+                    else None
+                )
+                or (existing_brief.get("client_message") if existing_brief else None)
+                or raw_parent
+            )
+
+            raw_template_id = normalize_template_id(
+                payload.get("template_id")
+                or (
+                    raw_extraction_container.get("template_id")
+                    if isinstance(raw_extraction_container, dict)
+                    else None
+                )
+            )
+            if token and raw_template_id:
+                key_id, key_secret = _razorpay_credentials()
+                billing = demo_store.get_billing_status(
+                    token, razorpay_configured=bool(key_id and key_secret)
+                )
+                if billing["plan_tier"] != "studio":
+                    raw_template_id = None
+
+            try:
+                prev_revision = max(
+                    0,
+                    int(
+                        payload.get("refinement_revision")
+                        or (
+                            raw_extraction_container.get("refinement_revision")
+                            if isinstance(raw_extraction_container, dict)
+                            else 0
+                        )
+                        or 0
+                    ),
+                )
+            except (TypeError, ValueError):
+                prev_revision = 0
+            next_revision = prev_revision + 1
+
+            active_extractor: QuoteLockedExtractor = app.extensions["extractor"]
+            active_provider: LLMProvider = app.extensions["llm_provider"]
+            active_cache: ScopeCacheStore = app.extensions["scope_cache"]
+
+            try:
+                reconciled = active_extractor.reconcile(
+                    guarded_prompt.sanitized_text,
+                    sanitized_text=original_source,
+                    current_extraction=current_extraction,
+                    template_id=raw_template_id,
+                )
+            except InputGuardError as exc:
+                return jsonify({"error": str(exc)}), 400
+            except (LLMProviderError, ExtractorError) as exc:
+                return jsonify({"error": str(exc)}), 502
+
+            model_sig = f"{active_provider.primary.model}|{active_provider.fallback.model}"
+            for tmpl_opt in {None, raw_template_id}:
+                for rev_opt in {0, prev_revision}:
+                    active_cache.delete_extraction(
+                        compute_extract_cache_key(
+                            reconciled.sanitized.sanitized_text,
+                            model_signature=model_sig,
+                            template_id=tmpl_opt,
+                            refinement_revision=rev_opt,
+                        )
+                    )
+
+            updated_extraction_payload = {
+                "project_title": reconciled.gate_result.extraction.project_title,
+                "brief_markdown": reconciled.brief_markdown,
+                "sanitized_text": reconciled.sanitized.sanitized_text,
+                "template_id": raw_template_id,
+                "refinement_revision": next_revision,
+                "extraction": reconciled.gate_result.extraction.model_dump(),
+                "quote_gate": {
+                    "verified_count": reconciled.gate_result.verified_count,
+                    "downgraded_count": reconciled.gate_result.downgraded_count,
+                    "rejected_count": reconciled.gate_result.rejected_count,
+                    "events": [e.model_dump() for e in reconciled.gate_result.events],
+                },
+                "guard": {
+                    "original_length": reconciled.sanitized.original_length,
+                    "sanitized_length": reconciled.sanitized.sanitized_length,
+                    "emails_masked": reconciled.sanitized.emails_masked,
+                    "phones_masked": reconciled.sanitized.phones_masked,
+                },
+                "provider": reconciled.llm_response.provider,
+                "model": reconciled.llm_response.model,
+                "fallback_used": reconciled.llm_response.fallback_used,
+                "primary_error": reconciled.llm_response.primary_error,
+                "cached": False,
+            }
+            next_cache_key = compute_extract_cache_key(
+                reconciled.sanitized.sanitized_text,
+                model_signature=model_sig,
+                template_id=raw_template_id,
+                refinement_revision=next_revision,
+            )
+            active_cache.set_extraction(next_cache_key, updated_extraction_payload)
+
+            saved_brief = None
+            all_briefs = None
+            forks_stale = False
+            if token and brief_key:
+                existing_forks = (
+                    existing_brief.get("fork_analysis") if existing_brief else None
+                )
+                if isinstance(existing_forks, dict) and existing_forks.get("forks"):
+                    existing_forks = {**existing_forks, "is_stale": True}
+                    forks_stale = True
+                try:
+                    saved_brief = demo_store.upsert_brief(
+                        token,
+                        brief_key=brief_key,
+                        project_title=(
+                            (payload.get("project_title") or "").strip()
+                            or (existing_brief.get("project_title") if existing_brief else "")
+                            or reconciled.gate_result.extraction.project_title
+                        ),
+                        client_message=(
+                            (existing_brief.get("client_message") if existing_brief else None)
+                            or reconciled.sanitized.sanitized_text
+                        ),
+                        brief_draft=reconciled.brief_markdown,
+                        extraction_payload=updated_extraction_payload,
+                        fork_analysis=existing_forks,
+                        hourly_rate=float(
+                            payload.get("hourly_rate")
+                            or (existing_brief.get("hourly_rate") if existing_brief else None)
+                            or DEFAULT_HOURLY_RATE
+                        ),
+                        domain=(
+                            (existing_brief.get("domain") if existing_brief else None)
+                            or "digital_web"
+                        ),
+                        share_slug=(
+                            existing_brief.get("share_slug") if existing_brief else None
+                        ),
+                        checked_deliverables=(
+                            existing_brief.get("checked_deliverables")
+                            if existing_brief
+                            else None
+                        ),
+                    )
+                    all_briefs = demo_store.list_workspace_briefs(token)
+                except ValueError as exc:
+                    return jsonify({"error": str(exc), "code": "BRIEF_IMMUTABLE"}), 409
+
+            return jsonify(
+                {
+                    "content": reconciled.brief_markdown,
+                    "brief_markdown": reconciled.brief_markdown,
+                    "extraction_payload": updated_extraction_payload,
+                    "refinement_revision": next_revision,
+                    "forks_stale": forks_stale,
+                    "brief": saved_brief,
+                    "briefs": all_briefs,
+                    "provider": reconciled.llm_response.provider,
+                    "model": reconciled.llm_response.model,
+                    "fallback_used": reconciled.llm_response.fallback_used,
+                    "primary_error": reconciled.llm_response.primary_error,
+                    "guard": {
+                        "emails_masked": guarded_prompt.emails_masked + parent_emails_masked,
+                        "phones_masked": guarded_prompt.phones_masked + parent_phones_masked,
+                    },
+                }
+            )
 
         active_provider: LLMProvider = app.extensions["llm_provider"]
         try:
@@ -1045,6 +1266,10 @@ def create_app(
                 raw_template_id = None
 
         model_sig = f"{active_provider.primary.model}|{active_provider.fallback.model}"
+        try:
+            refinement_revision = max(0, int(payload.get("refinement_revision") or 0))
+        except (TypeError, ValueError):
+            refinement_revision = 0
         forks_cache_key = compute_forks_cache_key(
             guarded.sanitized_text,
             confirmed=[item.model_dump() for item in locked_confirmed],
@@ -1053,6 +1278,7 @@ def create_app(
             hourly_rate=hourly_rate,
             model_signature=model_sig,
             template_id=raw_template_id,
+            refinement_revision=refinement_revision,
         )
 
         if not bypass_cache:
@@ -1090,6 +1316,8 @@ def create_app(
             )
         analysis_payload = analysis.model_dump()
         analysis_payload["template_id"] = raw_template_id
+        analysis_payload["refinement_revision"] = refinement_revision
+        analysis_payload["is_stale"] = False
         active_cache.set_forks(forks_cache_key, analysis_payload)
         return jsonify(analysis_payload)
 
