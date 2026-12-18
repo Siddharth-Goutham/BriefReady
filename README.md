@@ -18,7 +18,7 @@ BriefReady eliminates guesswork before work begins:
 
 ---
 
-## 2. Core & Round 3 Features
+## 2. Features
 
 ### Security, Privacy & Deterministic Grounding
 - **Input Guard (`services/input_guard.py`):** Enforces input bounds (`MAX_CLIENT_MESSAGE_CHARS=8000`), normalizes control characters, masks emails (`[EMAIL_REDACTED]`) and phone numbers including Indian `+91` mobile numbers (`[PHONE_REDACTED]`) before any external LLM call, and fences client text inside `<untrusted_client_message>` delimiters.
@@ -30,7 +30,7 @@ BriefReady eliminates guesswork before work begins:
 - **Live INR (`₹`) Pricing & Option Previews:** Adjusts costs dynamically by `Rate (₹/hr)` (default `₹1,000/hr`) and renders a clean **Live Option Preview** card directly beneath each Option A / Option B pair.
 - **Zero-Login Client Decision Link (`/share/<slug>`):** Generates a public, mobile-first tap page (`templates/share.html`, `static/js/share.js`, `static/js/fork_previews.js`) where clients choose Option A/B, see live totals in `₹`, add an optional note, and click **Confirm & Lock Choices** (`POST /api/share/<slug>/lock`). Once locked, the freelancer workspace automatically syncs to read-only **Client Locked** state.
 
-### Workspace Lifecycle, SaaS Tiers & Round 3 Workflow
+### Workspace Lifecycle, Auth & Plans
 - **Dedicated Auth (`/login`), 1-Click Demo & Sliding Workspace Drawer:** Cookie-backed auth with **Sign In**, **Create Account** (`POST /api/auth/register`), **Auto-fill Demo Credentials** (`demo@briefready.in` / `DemoUser123`), and a 1-click **Open Demo Workspace** button starting completely fresh (`0` briefs). Includes a **Profile** modal (`GET/PUT /api/profile`, `POST /api/auth/change-password`) and a slide-out **Workspace & Clients** drawer (`+ New Client Brief`, `Manage Clients` list) tracking live brief states:
   - `Draft` → generated / edited locally
   - `Sent to Client` → `/share/<slug>` created, awaiting client lock
@@ -43,7 +43,7 @@ BriefReady eliminates guesswork before work begins:
 - **Inline Custom Fork Editor (Pro & Studio, `PUT /api/briefs/<id>/forks`):** Default calm View Mode cards (`Include` + `Edit` in header); clicking `Edit` or `+ Add Fork` unlocks inline editing for fork titles, Option A/B labels, scope descriptions, and hours with live INR recalculation, `Delete`, and `Done` save—syncing directly to SQLite, `/share/<slug>`, and PDF/WhatsApp exports (strictly locked on `Done` / `Client Locked` briefs, `403` gated on Starter).
 - **Domain Scoping Templates (Studio Only, `GET /api/templates`):** Displays **Web / App Development** (`₹1,200/hr`), **Design / Branding** (`₹1,500/hr`), **Custom Orders / Events** (`₹800/hr`), and **Consulting** (`₹2,000/hr`) in Step 1 exclusively when on `studio`. Selecting a template updates `Rate (₹/hr)`, placeholder copy, and passes `template_id` end-to-end into `/api/extract`, `/api/forks`, and `services/scope_cache.py` (with isolated cache keys per template) to shape domain-aware extraction hints, slot labels, and `product_order` pinning.
 - **Studio Brand Header Popover (Studio Only, `POST /api/billing/company`):** Top-right `Studio Brand` button & popover (hidden on `starter` and `pro`) saves the agency/studio name in SQLite and renders it prominently as the issuer header/footer on PDF agreements (`<Company Name> | CLIENT SCOPE AGREEMENT`) and at the top of WhatsApp summaries (`*<Company Name> — Project Scope*`).
-- **Judge Evaluation Mode & Billing (`Pricing` Modal):** Supports Razorpay test keys (`RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` with HMAC verification) when configured, automatic simulated test checkout when unset, and instant plan switching / **Reset to Starter (`₹0`)** (`POST /api/billing/reset-plan`) preserving existing briefs so judges can compare Starter vs. Pro vs. Studio on the exact same brief.
+- **Test-Mode Billing & Plan Switching (`Pricing` Modal):** Supports Razorpay test keys (`RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` with HMAC verification) when configured, automatic simulated test checkout when unset, and instant plan switching / **Reset to Starter (`₹0`)** (`POST /api/billing/reset-plan`) preserving existing briefs so you can test and compare Starter vs. Pro vs. Studio on the same brief locally or in a demo environment.
 
 ---
 
@@ -128,7 +128,7 @@ FALLBACK_LLM_BASE_URL=https://api.groq.com/openai/v1
 FALLBACK_LLM_API_KEY=your-fallback-api-key
 FALLBACK_LLM_MODEL=openai/gpt-oss-120b
 
-# Optional Razorpay Test Keys (omit to use Judge Evaluation simulated checkout)
+# Optional Razorpay Test Keys (omit to use simulated test checkout)
 # RAZORPAY_KEY_ID=rzp_test_...
 # RAZORPAY_KEY_SECRET=...
 ```
@@ -146,10 +146,10 @@ python -m unittest discover -s tests -v
 
 ---
 
-## 5. Demo Reset & Judge Walkthrough
+## 5. Demo Reset & Quick Walkthrough
 
 ### Reset to a Clean Slate
-Before judging or recording a fresh demo, run:
+To reset the demo workspace to a clean slate, run:
 ```bash
 python reset_demo.py
 ```
@@ -161,7 +161,7 @@ What `reset_demo.py` does safely without dropping schemas:
 - Respects `DATABASE_URL`, `BRIEFREADY_DB_PATH`, `RAILWAY_VOLUME_MOUNT_PATH`, local `briefready.db`, and `/app/data/briefready.db` (if present).
 - Starting or signing into the app afterward **never** auto-seeds sample briefs or pre-populates paid tiers.
 
-### End-to-End Evaluation Walkthrough
+### End-to-End Walkthrough
 1. **Sign In (Clean Start):** Open `/`, arrive at `/login`, and click **Open Demo Workspace** (1-click instant sign-in) or **Auto-fill Demo Credentials** (`demo@briefready.in` / `DemoUser123`) → **Sign In**, or create an isolated account via **Create Account**. You start with `0` briefs in `Workspace`, `Starter (₹0/mo)` (`0/3` used), and **Domain Templates** / **Studio Brand** hidden.
 2. **Generate a Scope Brief (Starter):** Click **Sample: Website** or **Sample: Cake Order** and click **Generate Brief**. Inspect:
    - Masked email/phone pills (`[EMAIL_REDACTED]`, `[PHONE_REDACTED]`)
@@ -170,7 +170,7 @@ What `reset_demo.py` does safely without dropping schemas:
    - **Forks** tab (clean Option A / Option B cards + **Live Option Preview**)
 3. **Test Quota & Plan Gating (Starter → Pro):**
    - On Starter, clicking **Export PDF**, **WhatsApp Summary**, or fork **Edit** opens the **Pricing** modal prompting **Pro (`₹199/mo`)**. Creating 3 briefs reaches `3/3` and blocks the 4th (`402 QUOTA_EXCEEDED`).
-   - Open **Pricing** → **Upgrade to Pro (`₹199/mo`)** → confirm in Judge Evaluation Mode (simulated checkout, no real charge).
+   - Open **Pricing** → **Upgrade to Pro (`₹199/mo`)** → confirm in test mode (simulated checkout, no real charge).
 4. **Edit Forks Inline & Export (Pro):**
    - In **Forks**, click **Edit** on any card (or **+ Add Fork**), update option titles, descriptions, or hours (watching INR recalculate live), and click **Done** to persist to SQLite.
    - Click **Export PDF** to download the Branded Scope Agreement PDF, and **WhatsApp Summary** to copy formatted scope text (`WhatsApp summary copied!` + `Open in WhatsApp` link).
@@ -178,7 +178,7 @@ What `reset_demo.py` does safely without dropping schemas:
    - Open **Pricing** → **Upgrade to Studio (`₹499/mo`)**.
    - **Domain Template** pills (`Web / App Development`, `Design / Branding`, `Custom Orders / Events`, `Consulting`) now appear in Step 1—select one to update default `Rate (₹/hr)`, helper guidance, and placeholder copy.
    - Click **Studio Brand** in the top-right header, enter an agency name (e.g., `PixelCraft Studio`), and click **Save**. Re-export **Export PDF** and **WhatsApp Summary** to verify your custom company name appears at the top instead of generic BriefReady headers.
-   - Use **Pricing** → **Reset to Starter (`₹0`)** (`Judge Evaluation Mode`) at any time to revert tiers while keeping saved briefs intact for comparison.
+   - Use **Pricing** → **Reset to Starter (`₹0`)** at any time to revert tiers while keeping saved briefs intact for comparison.
 6. **Client Tap & Lock (`/share/<slug>`) + Mark as Done:**
    - Click **Share Client Link** in Step 2 (status moves to `Sent to Client` in `Workspace`). Open `/share/<slug>` in an **Incognito** window (no login required), tap Option A/B choices, optionally add a note, and click **Confirm & Lock Choices**.
    - Return to the freelancer tab: it automatically syncs to **Choices Locked** / `Client Locked`. Click **Mark as Done** to lock the brief into archival `Done` status (still viewable/exportable from `Workspace`).
@@ -206,7 +206,7 @@ web: gunicorn app:app --bind 0.0.0.0:$PORT --workers 2 --threads 4 --timeout 120
    - Optional failover: `FALLBACK_LLM_BASE_URL`, `FALLBACK_LLM_API_KEY`, `FALLBACK_LLM_MODEL`
    - Optional Razorpay test checkout: `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`
 4. Verify deployment health at `GET /health` (`{"status": "ok", ...}`).
-5. To wipe Railway volume demo data before judging, run `python reset_demo.py` inside the Railway shell (`railway run python reset_demo.py` or service shell with `/app/data` mounted).
+5. To reset the Railway volume demo data to a clean slate, run `python reset_demo.py` inside the Railway shell (`railway run python reset_demo.py` or service shell with `/app/data` mounted).
 
 ---
 
@@ -224,7 +224,7 @@ Current suite covers **59 tests** across:
 - `tests/test_share.py` (`/share/<slug>` creation, locking, DB resolution, Postgres adapter)
 - `tests/test_demo.py` (dedicated `/login`, `Open Demo Workspace` shortcut, `Create Account`, `Profile` / password updates, fresh empty workspace)
 - `tests/test_workspace_drawer.py` (drawer lifecycle, status transitions, `Mark as Done`)
-- `tests/test_billing_and_quota.py` (Starter 3-brief cap, `Done` quota counting, Razorpay HMAC & simulated upgrade, Judge Evaluation reset)
+- `tests/test_billing_and_quota.py` (Starter 3-brief cap, `Done` quota counting, Razorpay HMAC & simulated upgrade, test-mode plan reset)
 - `tests/test_exports.py` (Starter `403` export gating, Pro/Studio PDF & WhatsApp exports, `Prepared by:` PDF line)
 - `tests/test_phase3.py` (Domain templates gating & end-to-end `template_id` cache/routing isolation, inline fork editor persistence + `/share/<slug>` sync, Studio brand header & export branding)
 - `tests/test_reset_demo.py` (`reset_demo.py` wipe & `BRIEFREADY_DB_PATH` resolution)
