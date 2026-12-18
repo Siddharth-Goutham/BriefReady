@@ -227,6 +227,33 @@ class TestFlaskApp(unittest.TestCase):
             )
         )
 
+    def test_config_llm_status_strips_whitespace_and_newlines(self):
+        from config import Config
+
+        env = {
+            "OPENROUTER_API_KEY": "",
+            "PRIMARY_LLM_BASE_URL": " https://openrouter.ai/api/v1 \n",
+            "PRIMARY_LLM_API_KEY": " pk-clean \n",
+            "PRIMARY_LLM_MODEL": "google/gemma-4-31b-it:free\n",
+            "FALLBACK_LLM_BASE_URL": "https://api.groq.com/openai/v1\n",
+            "FALLBACK_LLM_API_KEY": " fk-clean \r\n",
+            "FALLBACK_LLM_MODEL": " openai/gpt-oss-120b\n",
+        }
+        with patch.dict(os.environ, env, clear=False):
+            status = Config.llm_status()
+            health_resp = self.client.get("/health")
+
+        self.assertEqual(status["primary"]["base_url"], "https://openrouter.ai/api/v1")
+        self.assertEqual(status["primary"]["model"], "google/gemma-4-31b-it:free")
+        self.assertTrue(status["primary"]["configured"])
+        self.assertEqual(status["fallback"]["base_url"], "https://api.groq.com/openai/v1")
+        self.assertEqual(status["fallback"]["model"], "openai/gpt-oss-120b")
+        self.assertTrue(status["fallback"]["configured"])
+
+        health_data = health_resp.get_json()
+        self.assertFalse(health_data["providers"]["primary"]["model"].endswith("\n"))
+        self.assertFalse(health_data["providers"]["fallback"]["model"].endswith("\n"))
+
 
 if __name__ == "__main__":
     unittest.main()

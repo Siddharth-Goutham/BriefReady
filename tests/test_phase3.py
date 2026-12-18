@@ -294,6 +294,158 @@ class TestPhase3TemplatesForkEditorAndStudioBranding(unittest.TestCase):
         self.assertIn("Issued by PixelCraft Studio Bengaluru", pdf_text)
         self.assertNotIn("BRIEFREADY  |  CLIENT SCOPE AGREEMENT", pdf_text)
 
+    def test_template_id_end_to_end_routing_gating_and_cache_isolation(self):
+        from services.decision_slots import TEMPLATE_PROFILES
+        from services.fork_engine import ForkEngine
+        from services.scope_cache import (
+            compute_extract_cache_key,
+            compute_forks_cache_key,
+        )
+
+        # Cache keys isolate distinct template_ids for identical message inputs
+        k_default = compute_extract_cache_key("Need custom project in 2 weeks", model_signature="m")
+        k_design = compute_extract_cache_key(
+            "Need custom project in 2 weeks", model_signature="m", template_id="design_branding"
+        )
+        k_consult = compute_extract_cache_key(
+            "Need custom project in 2 weeks", model_signature="m", template_id="consulting"
+        )
+        self.assertEqual(len({k_default, k_design, k_consult}), 3)
+
+        fk_web = compute_forks_cache_key(
+            "Scope text",
+            confirmed=[],
+            unclear=[],
+            missing=[],
+            hourly_rate=1000.0,
+            template_id="web_app",
+        )
+        fk_custom = compute_forks_cache_key(
+            "Scope text",
+            confirmed=[],
+            unclear=[],
+            missing=[],
+            hourly_rate=1000.0,
+            template_id="custom_orders",
+        )
+        self.assertNotEqual(fk_web, fk_custom)
+
+        # Deterministic fork fallback applies template-aware labels and product_order pinning
+        engine = ForkEngine(top_n=3)
+        custom_forks = engine.analyze_deterministic_fallback(
+            sanitized_text="Need a custom gift hamper delivered next Saturday.",
+            hourly_rate=800.0,
+            template_id="custom_orders",
+        )
+        self.assertEqual(custom_forks.domain, "product_order")
+
+        consult_forks = engine.analyze_deterministic_fallback(
+            sanitized_text="Need GTM advisory sprint over 3 weeks.",
+            hourly_rate=2000.0,
+            template_id="consulting",
+        )
+        consult_slots = {f.slot: f.slot_label for f in consult_forks.forks}
+        for slot_name, expected_label in TEMPLATE_PROFILES["consulting"]["slot_labels"].items():
+            if slot_name in consult_slots:
+                self.assertEqual(consult_slots[slot_name], expected_label)
+
+        # Extractor injects template-specific guidance for design_branding
+        from services.extractor import QuoteLockedExtractor
+        from services.input_guard import InputGuard
+        from services.quote_gate import QuoteGate
+        from types import SimpleNamespace
+
+        captured_messages = []
+
+        class _CapturingExtractClient:
+            def __init__(self):
+                self.chat = SimpleNamespace(
+                    completions=SimpleNamespace(create=self._create)
+                )
+
+            def _create(self, **kwargs):
+                captured_messages.append(kwargs["messages"])
+                return SimpleNamespace(
+                    choices=[
+                        SimpleNamespace(
+                            message=SimpleNamespace(
+                                content=json.dumps(
+                                    {
+                                        "project_title": "Brand Identity Refresh",
+                                        "confirmed": [
+                                            {
+                                                "topic": "Logo & Palette",
+                                                "summary": "Need logo redesign and color system",
+                                                "quote": "Need logo redesign and color system",
+                                                "is_deliverable": True,
+                                            }
+                                        ],
+                                        "unclear": [],
+                                        "missing": [],
+                                    }
+                                )
+                            )
+                        )
+                    ]
+                )
+
+        capturing_provider = LLMProvider(
+            primary=ProviderEndpoint("primary", "https://p/v1", "k1", "m1"),
+            fallback=ProviderEndpoint("fallback", "", "", ""),
+            client_factory=lambda *_: _CapturingExtractClient(),
+        )
+        extractor = QuoteLockedExtractor(
+            provider=capturing_provider,
+            input_guard=InputGuard(),
+            quote_gate=QuoteGate(),
+        )
+        ext_res = extractor.extract(
+            "Need logo redesign and color system in 2 weeks.",
+            template_id="design_branding",
+        )
+        self.assertEqual(
+            ext_res.gate_result.extraction.project_title, "Brand Identity Refresh"
+        )
+        self.assertIn(
+            TEMPLATE_PROFILES["design_branding"]["extractor_hint"],
+            captured_messages[0][0]["content"],
+        )
+
+        # /api/forks enforces Studio gating for template_id
+        self._login()
+        starter_forks_resp = self.client.post(
+            "/api/forks",
+            json={
+                "sanitized_text": "Need custom project delivered next week.",
+                "confirmed": [],
+                "unclear": [],
+                "missing": [],
+                "hourly_rate": 1000,
+                "template_id": "custom_orders",
+            },
+        )
+        self.assertEqual(starter_forks_resp.status_code, 200)
+        starter_data = starter_forks_resp.get_json()
+        self.assertIsNone(starter_data.get("template_id"))
+        self.assertEqual(starter_data["domain"], "digital_web")
+
+        self._upgrade("studio")
+        studio_forks_resp = self.client.post(
+            "/api/forks",
+            json={
+                "sanitized_text": "Need custom project delivered next week.",
+                "confirmed": [],
+                "unclear": [],
+                "missing": [],
+                "hourly_rate": 800,
+                "template_id": "custom_orders",
+            },
+        )
+        self.assertEqual(studio_forks_resp.status_code, 200)
+        studio_data = studio_forks_resp.get_json()
+        self.assertEqual(studio_data["template_id"], "custom_orders")
+        self.assertEqual(studio_data["domain"], "product_order")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -31,17 +31,17 @@ BriefReady eliminates guesswork before work begins:
 - **Zero-Login Client Decision Link (`/share/<slug>`):** Generates a public, mobile-first tap page (`templates/share.html`, `static/js/share.js`, `static/js/fork_previews.js`) where clients choose Option A/B, see live totals in `₹`, add an optional note, and click **Confirm & Lock Choices** (`POST /api/share/<slug>/lock`). Once locked, the freelancer workspace automatically syncs to read-only **Client Locked** state.
 
 ### Workspace Lifecycle, SaaS Tiers & Round 3 Workflow
-- **Dedicated Sign-In (`/login`) & Sliding Workspace Drawer:** Cookie-backed workspace auth (`demo@briefready.in` / `DemoUser123`) starting completely fresh (`0` briefs) with a slide-out **Workspace & Clients** drawer (`+ New Client Brief`, `Manage Clients` list) tracking live brief states:
+- **Dedicated Auth (`/login`), 1-Click Demo & Sliding Workspace Drawer:** Cookie-backed auth with **Sign In**, **Create Account** (`POST /api/auth/register`), **Auto-fill Demo Credentials** (`demo@briefready.in` / `DemoUser123`), and a 1-click **Open Demo Workspace** button starting completely fresh (`0` briefs). Includes a **Profile** modal (`GET/PUT /api/profile`, `POST /api/auth/change-password`) and a slide-out **Workspace & Clients** drawer (`+ New Client Brief`, `Manage Clients` list) tracking live brief states:
   - `Draft` → generated / edited locally
   - `Sent to Client` → `/share/<slug>` created, awaiting client lock
   - `Client Locked` → client confirmed & locked options on `/share/<slug>`
   - `Done` → marked complete (`POST /api/briefs/<brief_key>/complete`) in read-only archival mode (remains inspectable/exportable and still counts toward monthly Starter quota)
 - **SaaS Plans & Monthly Quota Enforcement (`services/demo_store.py`):**
   - **Starter (`₹0/mo`):** Up to **3 briefs/month** (4th brief returns `402 QUOTA_EXCEEDED`), PII masking, Quote Gate, parallel A/B forks, and `/share/<slug>` client lock links.
-  - **Pro (`₹199/mo`):** Unlimited briefs/month, multi-client history, **Branded PDF Export** (`GET /api/briefs/<id>/export/pdf` via `fpdf2`), **WhatsApp Summary** (`GET /api/briefs/<id>/export/whatsapp` with one-click copy + `wa.me` link), and **Inline Custom Fork Editor**.
+  - **Pro (`₹199/mo`):** Unlimited briefs/month, multi-client history, **Branded PDF Export** (`GET /api/briefs/<id>/export/pdf` via `fpdf2`, including `Prepared by: <display_name>` when set in Profile), **WhatsApp Summary** (`GET /api/briefs/<id>/export/whatsapp` with one-click copy + `wa.me` link), and **Inline Custom Fork Editor**.
   - **Studio (`₹499/mo`):** Everything in Pro + **Domain Scoping Templates** + **Studio Company Name Branding** on exports.
 - **Inline Custom Fork Editor (Pro & Studio, `PUT /api/briefs/<id>/forks`):** Default calm View Mode cards (`Include` + `Edit` in header); clicking `Edit` or `+ Add Fork` unlocks inline editing for fork titles, Option A/B labels, scope descriptions, and hours with live INR recalculation, `Delete`, and `Done` save—syncing directly to SQLite, `/share/<slug>`, and PDF/WhatsApp exports (strictly locked on `Done` / `Client Locked` briefs, `403` gated on Starter).
-- **Domain Scoping Templates (Studio Only, `GET /api/templates`):** Displays **Web / App Development** (`₹1,200/hr`), **Design / Branding** (`₹1,500/hr`), **Custom Orders / Events** (`₹800/hr`), and **Consulting** (`₹2,000/hr`) in Step 1 exclusively when on `studio`, tuning default hourly rate, message placeholder, domain, and helper guidance.
+- **Domain Scoping Templates (Studio Only, `GET /api/templates`):** Displays **Web / App Development** (`₹1,200/hr`), **Design / Branding** (`₹1,500/hr`), **Custom Orders / Events** (`₹800/hr`), and **Consulting** (`₹2,000/hr`) in Step 1 exclusively when on `studio`. Selecting a template updates `Rate (₹/hr)`, placeholder copy, and passes `template_id` end-to-end into `/api/extract`, `/api/forks`, and `services/scope_cache.py` (with isolated cache keys per template) to shape domain-aware extraction hints, slot labels, and `product_order` pinning.
 - **Studio Brand Header Popover (Studio Only, `POST /api/billing/company`):** Top-right `Studio Brand` button & popover (hidden on `starter` and `pro`) saves the agency/studio name in SQLite and renders it prominently as the issuer header/footer on PDF agreements (`<Company Name> | CLIENT SCOPE AGREEMENT`) and at the top of WhatsApp summaries (`*<Company Name> — Project Scope*`).
 - **Judge Evaluation Mode & Billing (`Pricing` Modal):** Supports Razorpay test keys (`RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` with HMAC verification) when configured, automatic simulated test checkout when unset, and instant plan switching / **Reset to Starter (`₹0`)** (`POST /api/billing/reset-plan`) preserving existing briefs so judges can compare Starter vs. Pro vs. Studio on the exact same brief.
 
@@ -162,7 +162,7 @@ What `reset_demo.py` does safely without dropping schemas:
 - Starting or signing into the app afterward **never** auto-seeds sample briefs or pre-populates paid tiers.
 
 ### End-to-End Evaluation Walkthrough
-1. **Sign In (Clean Start):** Open `/`, arrive at `/login`, click **Auto-fill Demo Credentials** (`demo@briefready.in` / `DemoUser123`) and **Sign In**. You start with `0` briefs in `Workspace`, `Starter (₹0/mo)` (`0/3` used), and **Domain Templates** / **Studio Brand** hidden.
+1. **Sign In (Clean Start):** Open `/`, arrive at `/login`, and click **Open Demo Workspace** (1-click instant sign-in) or **Auto-fill Demo Credentials** (`demo@briefready.in` / `DemoUser123`) → **Sign In**, or create an isolated account via **Create Account**. You start with `0` briefs in `Workspace`, `Starter (₹0/mo)` (`0/3` used), and **Domain Templates** / **Studio Brand** hidden.
 2. **Generate a Scope Brief (Starter):** Click **Sample: Website** or **Sample: Cake Order** and click **Generate Brief**. Inspect:
    - Masked email/phone pills (`[EMAIL_REDACTED]`, `[PHONE_REDACTED]`)
    - **Quotes** tab (source text highlights)
@@ -217,16 +217,16 @@ Run the full unit/integration test suite (uses isolated temporary SQLite databas
 ```bash
 python -m unittest discover -s tests -v
 ```
-Current suite covers **54 tests** across:
-- `tests/test_app.py` (routes, health, auth redirect, ProxyFix HTTPS share URLs)
+Current suite covers **59 tests** across:
+- `tests/test_app.py` (routes, `/health`, `Config.llm_status()` whitespace stripping, auth redirect, ProxyFix HTTPS share URLs)
 - `tests/test_guard_and_gate.py` (PII masking, untrusted block escaping, Quote Gate verification, cache persistence)
 - `tests/test_forks.py` (10 slots, INR effort calculation, retries, fallback)
 - `tests/test_share.py` (`/share/<slug>` creation, locking, DB resolution, Postgres adapter)
-- `tests/test_demo.py` (dedicated `/login`, invalid credentials, fresh empty workspace)
+- `tests/test_demo.py` (dedicated `/login`, `Open Demo Workspace` shortcut, `Create Account`, `Profile` / password updates, fresh empty workspace)
 - `tests/test_workspace_drawer.py` (drawer lifecycle, status transitions, `Mark as Done`)
 - `tests/test_billing_and_quota.py` (Starter 3-brief cap, `Done` quota counting, Razorpay HMAC & simulated upgrade, Judge Evaluation reset)
-- `tests/test_exports.py` (Starter `403` export gating, Pro/Studio PDF & WhatsApp exports)
-- `tests/test_phase3.py` (Domain templates gating, inline fork editor persistence + `/share/<slug>` sync, Studio brand header & export branding)
+- `tests/test_exports.py` (Starter `403` export gating, Pro/Studio PDF & WhatsApp exports, `Prepared by:` PDF line)
+- `tests/test_phase3.py` (Domain templates gating & end-to-end `template_id` cache/routing isolation, inline fork editor persistence + `/share/<slug>` sync, Studio brand header & export branding)
 - `tests/test_reset_demo.py` (`reset_demo.py` wipe & `BRIEFREADY_DB_PATH` resolution)
 
 Check client JavaScript syntax (with Node.js installed):
@@ -247,7 +247,7 @@ node --check static/js/fork_previews.js
 
 ## 8. Roadmap
 
-- **Multi-user OAuth / Team Accounts:** Replace single demo credentials with per-freelancer/agency accounts and role-based workspace invites.
+- **Google OAuth & Team Invites:** Add one-click Google OAuth sign-in alongside email/password accounts and role-based team member invites inside Studio workspaces.
 - **Live Razorpay Subscriptions & Webhooks:** Move from test-mode order verification to automated webhook-driven renewals, invoices, and plan lifecycle sync.
 - **Custom Deliverable Clause Library:** Allow Studio users to attach reusable milestone schedules, revision caps, and payment terms into Domain Templates and PDF agreements.
 - **Direct WhatsApp Cloud / Email Delivery:** Send `/share/<slug>` links and locked PDF agreements to clients in one click without leaving BriefReady.

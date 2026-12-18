@@ -1426,6 +1426,7 @@
           unclear: extractionPayload.extraction.unclear || [],
           missing: extractionPayload.extraction.missing || [],
           hourly_rate: getHourlyRate(),
+          template_id: isStudioPlan() ? selectedTemplateId : null,
           bypass_cache: bypassCache,
         }),
       });
@@ -1477,6 +1478,7 @@
         body: JSON.stringify({
           message,
           brief_key: activeBriefKey,
+          template_id: isStudioPlan() ? selectedTemplateId : null,
         }),
       });
       const data = await response.json();

@@ -53,6 +53,8 @@ class TestDedicatedLoginAndFreshWorkspace(unittest.TestCase):
         self.assertIn('id="login-submit-btn"', html)
         self.assertIn('id="autofill-demo-btn"', html)
         self.assertIn("Auto-fill Demo Credentials", html)
+        self.assertIn('id="instant-demo-btn"', html)
+        self.assertIn("Open Demo Workspace", html)
         self.assertIn("Demo Account", html)
         self.assertIn(DEMO_ACCOUNT["email"], html)
         self.assertIn(DEMO_ACCOUNT["password"], html)

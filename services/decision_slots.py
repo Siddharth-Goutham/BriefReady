@@ -239,6 +239,153 @@ EFFORT_TABLES_BY_DOMAIN: dict[ProjectDomain, dict[str, dict[str, SlotOptionMeta]
 EFFORT_TABLE = EFFORT_TABLES_BY_DOMAIN["digital_web"]
 
 
+def normalize_template_id(template_id: str | None) -> str | None:
+    """Normalize a Studio scoping template identifier to a canonical id or None."""
+    clean = (template_id or "").strip().lower()
+    if clean in ("web_app", "design_branding", "custom_orders", "consulting"):
+        return clean
+    return None
+
+
+TEMPLATE_PROFILES: dict[str, dict[str, Any]] = {
+    "web_app": {
+        "domain": "digital_web",
+        "extractor_hint": (
+            "DOMAIN PROFILE (Web / App Development): Focus on screens/pages, user login/accounts, "
+            "admin/CMS editing, booking or payment integration, hosting/DNS, and responsiveness."
+        ),
+        "builder_hint": (
+            "TEMPLATE PROFILE: Web / App Development (prioritize technical scope splits such as "
+            "auth/accounts, CMS editing, checkout flows, and hosting/SSL)."
+        ),
+        "slot_labels": {},
+        "option_labels": {},
+    },
+    "design_branding": {
+        "domain": "digital_web",
+        "extractor_hint": (
+            "DOMAIN PROFILE (Design / Branding): Focus on brand identity concepts, logo variations, "
+            "typography/color system, packaging labels, social templates, Figma/AI source files, and revision rounds."
+        ),
+        "builder_hint": (
+            "TEMPLATE PROFILE: Design / Branding (interpret scope splits as brand concepts, packaging/social "
+            "deliverables, source-file handover, client presentation cadence, and revision rounds)."
+        ),
+        "slot_labels": {
+            "ordering_payment": "Milestone & Licensing Flow",
+            "user_accounts": "Shared Client Asset Portal",
+            "admin_editing": "Brand Kit & Template System",
+            "page_count": "Concept & Asset Deliverables",
+            "booking_scheduling": "Review & Presentation Cadence",
+            "content_owner": "Copy, Assets & Source Files",
+            "languages": "Packaging & Copy Languages",
+            "hosting_domain": "Print Prep & Export Formats",
+            "revisions": "Design Revision Rounds",
+            "acceptance_criteria": "Print & Digital Asset QA",
+        },
+        "option_labels": {
+            "page_count": {
+                "one_pager": "Core logo & color palette kit",
+                "small_3_5": "Brand identity + 3–5 packaging/social assets",
+                "medium_6_10": "Full brand book + 6–10 collateral templates",
+                "large_10_plus": "Multi-line brand system (10+ packaging/social assets)",
+            },
+            "admin_editing": {
+                "static_code": "Final exported PNG/PDF files only",
+                "basic_cms": "Editable Canva / Figma social templates",
+                "custom_dashboard": "Full Figma component library & brand portal",
+            },
+            "content_owner": {
+                "client_supplied": "Client supplies final brand copy & product photos",
+                "collaborative_polish": "Client brief + light tagline/layout polish",
+                "agency_copywriting": "Full brand messaging, moodboards & custom artwork",
+            },
+            "revisions": {
+                "one_round": "1 consolidated concept & color revision",
+                "two_rounds": "2 structured design revision rounds",
+                "unlimited_sprint": "Iterative sprint refinements until sign-off",
+            },
+            "hosting_domain": {
+                "client_managed": "Web-ready PNG/SVG/PDF export pack",
+                "managed_setup": "Print-ready CMYK + editable Figma/AI source files",
+                "enterprise_ci_cd": "Full print vendor coordination & press proofs",
+            },
+        },
+    },
+    "custom_orders": {
+        "domain": "product_order",
+        "extractor_hint": (
+            "DOMAIN PROFILE (Custom Orders / Events): Focus on unit/guest quantities, flavors or materials, "
+            "dietary/custom variants, packaging, IST pickup/delivery timing, and UPI advance payment."
+        ),
+        "builder_hint": (
+            "TEMPLATE PROFILE: Custom Orders / Events (physical/food fulfillment in INR, IST pickup/delivery, "
+            "custom variants, packaging, and UPI/WhatsApp ordering)."
+        ),
+        "slot_labels": {},
+        "option_labels": {},
+    },
+    "consulting": {
+        "domain": "digital_web",
+        "extractor_hint": (
+            "DOMAIN PROFILE (Consulting): Focus on discovery workshops vs async audits, stakeholder access, "
+            "KPI/analytics baseline, SOP playbooks, 30-day rollout roadmaps, and weekly cadence in IST."
+        ),
+        "builder_hint": (
+            "TEMPLATE PROFILE: Consulting (interpret scope splits as async audit vs live workshops, "
+            "SOP documentation depth, stakeholder cadence, and post-audit retainer)."
+        ),
+        "slot_labels": {
+            "ordering_payment": "Engagement & Retainer Billing",
+            "user_accounts": "Stakeholder Workspace Access",
+            "admin_editing": "KPI Dashboards & SOP Tooling",
+            "page_count": "Audit & Playbook Scope",
+            "booking_scheduling": "Workshop & Readout Cadence (IST)",
+            "content_owner": "Data Access & Playbook Authoring",
+            "languages": "Documentation Language",
+            "hosting_domain": "Workspace & Knowledge Base Setup",
+            "revisions": "Strategy Iteration Cycles",
+            "acceptance_criteria": "Executive Readout & Handoff QA",
+        },
+        "option_labels": {
+            "page_count": {
+                "one_pager": "Focused 1-area diagnostic memo",
+                "small_3_5": "Core funnel/ops audit + 3–5 SOP playbooks",
+                "medium_6_10": "Full org audit + 30-day roadmap & 6–10 SOPs",
+                "large_10_plus": "Multi-department transformation blueprint",
+            },
+            "booking_scheduling": {
+                "none": "Async written audit report only",
+                "request_callback": "Async audit + weekly IST check-in call",
+                "live_calendar": "Weekly live stakeholder workshops & readout",
+            },
+            "admin_editing": {
+                "static_code": "Static PDF / Docs strategy deliverables",
+                "basic_cms": "Editable Notion SOP playbook workspace",
+                "custom_dashboard": "Interactive KPI tracker + team SOP hub",
+            },
+            "revisions": {
+                "one_round": "1 consolidated executive feedback cycle",
+                "two_rounds": "2 structured roadmap & SOP review cycles",
+                "unlimited_sprint": "Weekly sprint coaching & ongoing iterations",
+            },
+        },
+    },
+}
+
+
+def resolve_domain_for_template(
+    template_id: str | None,
+    sanitized_text: str,
+    confirmed_summaries: Iterable[str] = (),
+) -> ProjectDomain:
+    """Resolve effective ProjectDomain, honoring an explicit Studio template_id first."""
+    clean_tmpl = normalize_template_id(template_id)
+    if clean_tmpl and clean_tmpl in TEMPLATE_PROFILES:
+        return TEMPLATE_PROFILES[clean_tmpl]["domain"]
+    return detect_project_domain(sanitized_text, confirmed_summaries)
+
+
 def detect_project_domain(
     sanitized_text: str,
     confirmed_summaries: Iterable[str] = (),
@@ -252,8 +399,18 @@ def detect_project_domain(
     return "digital_web"
 
 
-def get_slot_label(slot: str, *, domain: ProjectDomain = "digital_web") -> str:
-    """Return human-readable slot label tailored to the detected project domain."""
+def get_slot_label(
+    slot: str,
+    *,
+    domain: ProjectDomain = "digital_web",
+    template_id: str | None = None,
+) -> str:
+    """Return human-readable slot label tailored to the active domain or template."""
+    clean_tmpl = normalize_template_id(template_id)
+    if clean_tmpl:
+        override = TEMPLATE_PROFILES.get(clean_tmpl, {}).get("slot_labels", {}).get(slot)
+        if override:
+            return override
     return SLOT_LABELS_BY_DOMAIN.get(domain, SLOT_LABELS).get(slot, slot)
 
 
@@ -262,13 +419,25 @@ def get_slot_option_meta(
     option: str,
     *,
     domain: ProjectDomain = "digital_web",
+    template_id: str | None = None,
 ) -> SlotOptionMeta:
-    """Return deterministic effort metadata for a slot option in the given domain."""
+    """Return deterministic effort metadata for a slot option in the given domain/template."""
     table = EFFORT_TABLES_BY_DOMAIN.get(domain, EFFORT_TABLE)
     slot_options = table.get(slot)
     if not slot_options or option not in slot_options:
         raise ValueError(f"Unknown slot/option pair: {slot}={option}")
-    return slot_options[option]
+    meta = slot_options[option]
+    clean_tmpl = normalize_template_id(template_id)
+    if clean_tmpl:
+        custom_label = (
+            TEMPLATE_PROFILES.get(clean_tmpl, {})
+            .get("option_labels", {})
+            .get(slot, {})
+            .get(option)
+        )
+        if custom_label:
+            return SlotOptionMeta(meta.option, custom_label, meta.hours)
+    return meta
 
 
 def calculate_option_effort(

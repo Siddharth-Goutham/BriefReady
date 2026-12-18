@@ -39,25 +39,33 @@ class Config:
         primary_key = (
             os.getenv("PRIMARY_LLM_API_KEY", cls.PRIMARY_LLM_API_KEY)
             or os.getenv("OPENROUTER_API_KEY", cls.OPENROUTER_API_KEY)
-        )
-        primary_base = os.getenv("PRIMARY_LLM_BASE_URL", cls.PRIMARY_LLM_BASE_URL)
-        primary_model = os.getenv("PRIMARY_LLM_MODEL", cls.PRIMARY_LLM_MODEL)
+        ).strip()
+        primary_base = (
+            os.getenv("PRIMARY_LLM_BASE_URL", cls.PRIMARY_LLM_BASE_URL) or ""
+        ).strip()
+        primary_model = (
+            os.getenv("PRIMARY_LLM_MODEL", cls.PRIMARY_LLM_MODEL) or ""
+        ).strip()
         if primary_key:
             primary_base = primary_base or "https://openrouter.ai/api/v1"
             primary_model = (
                 primary_model
-                or os.getenv("OPENROUTER_MODEL", "")
+                or (os.getenv("OPENROUTER_MODEL", "") or "").strip()
                 or "google/gemma-4-31b-it:free"
             )
 
+        fallback_base = (
+            os.getenv("FALLBACK_LLM_BASE_URL", cls.FALLBACK_LLM_BASE_URL) or ""
+        ).strip()
+        fallback_key = (
+            os.getenv("FALLBACK_LLM_API_KEY", cls.FALLBACK_LLM_API_KEY) or ""
+        ).strip()
+        fallback_model = (
+            os.getenv("FALLBACK_LLM_MODEL", cls.FALLBACK_LLM_MODEL) or ""
+        ).strip()
+
         primary_configured = all([primary_base, primary_key, primary_model])
-        fallback_configured = all(
-            [
-                os.getenv("FALLBACK_LLM_BASE_URL", cls.FALLBACK_LLM_BASE_URL),
-                os.getenv("FALLBACK_LLM_API_KEY", cls.FALLBACK_LLM_API_KEY),
-                os.getenv("FALLBACK_LLM_MODEL", cls.FALLBACK_LLM_MODEL),
-            ]
-        )
+        fallback_configured = all([fallback_base, fallback_key, fallback_model])
         return {
             "primary": {
                 "configured": primary_configured,
@@ -66,8 +74,8 @@ class Config:
             },
             "fallback": {
                 "configured": fallback_configured,
-                "base_url": os.getenv("FALLBACK_LLM_BASE_URL", cls.FALLBACK_LLM_BASE_URL) or None,
-                "model": os.getenv("FALLBACK_LLM_MODEL", cls.FALLBACK_LLM_MODEL) or None,
+                "base_url": fallback_base or None,
+                "model": fallback_model or None,
             },
         }
 

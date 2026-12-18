@@ -10,9 +10,10 @@ from services.decision_slots import (
     SLOT_KEYWORDS_BY_DOMAIN,
     ProjectDomain,
     calculate_option_effort,
-    detect_project_domain,
     get_slot_label,
     get_slot_option_meta,
+    normalize_template_id,
+    resolve_domain_for_template,
 )
 from services.schemas import (
     ConfirmedItem,
@@ -158,6 +159,34 @@ _FALLBACK_SLOT_PRIORITY: dict[ProjectDomain, tuple[str, ...]] = {
 }
 
 
+_TEMPLATE_FALLBACK_PRIORITY: dict[str, tuple[str, ...]] = {
+    "design_branding": (
+        "page_count",
+        "admin_editing",
+        "content_owner",
+        "revisions",
+        "hosting_domain",
+        "ordering_payment",
+        "booking_scheduling",
+        "acceptance_criteria",
+        "user_accounts",
+        "languages",
+    ),
+    "consulting": (
+        "booking_scheduling",
+        "page_count",
+        "admin_editing",
+        "revisions",
+        "ordering_payment",
+        "content_owner",
+        "acceptance_criteria",
+        "user_accounts",
+        "hosting_domain",
+        "languages",
+    ),
+}
+
+
 class ForkEngine:
     """Deterministic engine comparing 3 builders' slot choices and ranking top 3 forks."""
 
@@ -174,6 +203,7 @@ class ForkEngine:
         hourly_rate: float = DEFAULT_HOURLY_RATE,
         stability_check: BuilderRunResult | None = None,
         domain: ProjectDomain | None = None,
+        template_id: str | None = None,
         fallback_mode: Literal["none", "partial_builders", "deterministic"] | None = None,
         fallback_match_overrides: dict[str, tuple[set[tuple[Literal["unclear", "missing"], int]], tuple[Literal["unclear", "missing"], str, str]]] | None = None,
     ) -> ForkAnalysisResult:
@@ -189,6 +219,7 @@ class ForkEngine:
         )
 
         rate = float(hourly_rate) if hourly_rate > 0 else DEFAULT_HOURLY_RATE
+        clean_tmpl = normalize_template_id(template_id)
         resolved_domain: ProjectDomain = domain or getattr(builders, "domain", "digital_web")
         table = EFFORT_TABLES_BY_DOMAIN[resolved_domain]
 
@@ -214,7 +245,9 @@ class ForkEngine:
             unique_options = sorted(
                 set(choices_by_builder.values()),
                 key=lambda opt: (
-                    get_slot_option_meta(slot_name, opt, domain=resolved_domain).hours,
+                    get_slot_option_meta(
+                        slot_name, opt, domain=resolved_domain, template_id=clean_tmpl
+                    ).hours,
                     opt,
                 ),
             )
@@ -234,12 +267,17 @@ class ForkEngine:
                     slot_name, confirmed_list, domain=resolved_domain
                 ):
                     meta = get_slot_option_meta(
-                        slot_name, agreed_opt, domain=resolved_domain
+                        slot_name,
+                        agreed_opt,
+                        domain=resolved_domain,
+                        template_id=clean_tmpl,
                     )
                     unstated_consensus_missing.append(
                         UnstatedConsensusItem(
                             slot=slot_name,
-                            slot_label=get_slot_label(slot_name, domain=resolved_domain),
+                            slot_label=get_slot_label(
+                                slot_name, domain=resolved_domain, template_id=clean_tmpl
+                            ),
                             agreed_option=agreed_opt,
                             agreed_label=meta.label,
                         )
@@ -271,8 +309,12 @@ class ForkEngine:
                 filtered_noise_slots.append(slot_name)
                 continue
 
-            meta_a = get_slot_option_meta(slot_name, low_opt, domain=resolved_domain)
-            meta_b = get_slot_option_meta(slot_name, high_opt, domain=resolved_domain)
+            meta_a = get_slot_option_meta(
+                slot_name, low_opt, domain=resolved_domain, template_id=clean_tmpl
+            )
+            meta_b = get_slot_option_meta(
+                slot_name, high_opt, domain=resolved_domain, template_id=clean_tmpl
+            )
             builders_a = [
                 name for name, opt in choices_by_builder.items() if opt == low_opt
             ]
@@ -287,7 +329,9 @@ class ForkEngine:
             fork_item = ForkItem(
                 rank=1,  # Assigned after sorting
                 slot=slot_name,
-                slot_label=get_slot_label(slot_name, domain=resolved_domain),
+                slot_label=get_slot_label(
+                    slot_name, domain=resolved_domain, template_id=clean_tmpl
+                ),
                 decision_question=decision_question,
                 matched_source=matched_source,
                 matched_topic=matched_topic,
@@ -328,6 +372,7 @@ class ForkEngine:
                 missing=missing_list,
                 hourly_rate=rate,
                 domain=resolved_domain,
+                template_id=clean_tmpl,
             )
             return synthesized.model_copy(
                 update={
@@ -382,16 +427,21 @@ class ForkEngine:
         missing: list[MissingItem] | None = None,
         hourly_rate: float = DEFAULT_HOURLY_RATE,
         domain: ProjectDomain | None = None,
+        template_id: str | None = None,
     ) -> ForkAnalysisResult:
         """Build deterministic forks from Unclear/Missing scope items when LLMs fail."""
         confirmed_list = confirmed or []
         unclear_list = unclear or []
         missing_list = missing or []
         rate = float(hourly_rate) if hourly_rate > 0 else DEFAULT_HOURLY_RATE
-        resolved_domain: ProjectDomain = domain or detect_project_domain(
-            sanitized_text, [item.summary for item in confirmed_list]
+        clean_tmpl = normalize_template_id(template_id)
+        resolved_domain: ProjectDomain = domain or resolve_domain_for_template(
+            clean_tmpl, sanitized_text, [item.summary for item in confirmed_list]
         )
         table = EFFORT_TABLES_BY_DOMAIN[resolved_domain]
+        priority_order = _TEMPLATE_FALLBACK_PRIORITY.get(
+            clean_tmpl or "", _FALLBACK_SLOT_PRIORITY[resolved_domain]
+        )
 
         base = dict(DEFAULT_SLOTS_BY_ROLE["lean"])
         lean_dict = dict(base)
@@ -451,10 +501,10 @@ class ForkEngine:
                 ]
                 available_slots = [
                     s
-                    for s in _FALLBACK_SLOT_PRIORITY[resolved_domain]
+                    for s in priority_order
                     if s not in split_slots and not _slot_is_grounded_in_confirmed(s, confirmed_list, domain=resolved_domain)
                 ] + [
-                    s for s in _FALLBACK_SLOT_PRIORITY[resolved_domain] if s not in split_slots
+                    s for s in priority_order if s not in split_slots
                 ]
                 for item_tuple, slot_name in zip(unresolved_queue, available_slots):
                     if len(split_slots) >= self.top_n:
@@ -471,15 +521,15 @@ class ForkEngine:
             keywords_map = SLOT_KEYWORDS_BY_DOMAIN.get(resolved_domain, {})
             text_hits = [
                 slot_name
-                for slot_name in _FALLBACK_SLOT_PRIORITY[resolved_domain]
+                for slot_name in priority_order
                 if any(kw in lower_text for kw in keywords_map.get(slot_name, ()))
                 and not _slot_is_grounded_in_confirmed(slot_name, confirmed_list, domain=resolved_domain)
             ]
             fallback_order = text_hits + [
                 s
-                for s in _FALLBACK_SLOT_PRIORITY[resolved_domain]
+                for s in priority_order
                 if s not in text_hits and not _slot_is_grounded_in_confirmed(s, confirmed_list, domain=resolved_domain)
-            ] + [s for s in _FALLBACK_SLOT_PRIORITY[resolved_domain] if s not in text_hits]
+            ] + [s for s in priority_order if s not in text_hits]
             for slot_name in fallback_order[: self.top_n]:
                 _split_slot(slot_name)
 
@@ -496,6 +546,7 @@ class ForkEngine:
             missing=missing_list,
             hourly_rate=rate,
             domain=resolved_domain,
+            template_id=clean_tmpl,
             fallback_mode="deterministic",
             fallback_match_overrides=overrides,
         )

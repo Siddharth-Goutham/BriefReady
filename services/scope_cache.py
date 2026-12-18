@@ -18,10 +18,20 @@ def normalize_message_for_hash(sanitized_text: str) -> str:
     return _WHITESPACE_RE.sub(" ", (sanitized_text or "").strip())
 
 
-def compute_extract_cache_key(sanitized_text: str, *, model_signature: str = "") -> str:
+def compute_extract_cache_key(
+    sanitized_text: str,
+    *,
+    model_signature: str = "",
+    template_id: str | None = None,
+) -> str:
     """Compute a deterministic SHA-256 key for an extraction request."""
     normalized = normalize_message_for_hash(sanitized_text)
-    payload = f"extract:v1|{model_signature}|{normalized}"
+    tmpl = (template_id or "").strip().lower()
+    payload = (
+        f"extract:v1|tmpl:{tmpl}|{model_signature}|{normalized}"
+        if tmpl
+        else f"extract:v1|{model_signature}|{normalized}"
+    )
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
@@ -33,9 +43,11 @@ def compute_forks_cache_key(
     missing: list[dict[str, Any]],
     hourly_rate: float,
     model_signature: str = "",
+    template_id: str | None = None,
 ) -> str:
     """Compute a deterministic SHA-256 key for a fork-generation request."""
     normalized = normalize_message_for_hash(sanitized_text)
+    tmpl = (template_id or "").strip().lower()
     items_canonical = json.dumps(
         {
             "confirmed": confirmed,
@@ -46,7 +58,11 @@ def compute_forks_cache_key(
         sort_keys=True,
         ensure_ascii=False,
     )
-    payload = f"forks:v1|{model_signature}|{normalized}|{items_canonical}"
+    payload = (
+        f"forks:v1|tmpl:{tmpl}|{model_signature}|{normalized}|{items_canonical}"
+        if tmpl
+        else f"forks:v1|{model_signature}|{normalized}|{items_canonical}"
+    )
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 

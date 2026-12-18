@@ -15,6 +15,7 @@
   const cardSubtitle = document.getElementById("login-card-subtitle");
   const errorBox = document.getElementById("login-error");
   const autofillBtn = document.getElementById("autofill-demo-btn");
+  const instantDemoBtn = document.getElementById("instant-demo-btn");
   const loginShell = document.getElementById("login-shell");
   const modeTabs = Array.from(document.querySelectorAll(".auth-mode-tab"));
 
@@ -81,6 +82,12 @@
     if (autofillBtn) {
       autofillBtn.disabled = loading;
     }
+    if (instantDemoBtn) {
+      instantDemoBtn.disabled = loading;
+      instantDemoBtn.textContent = loading
+        ? "Opening Demo Workspace..."
+        : "Open Demo Workspace";
+    }
     modeTabs.forEach((tab) => {
       tab.disabled = loading;
     });
@@ -102,6 +109,37 @@
     });
   });
 
+  async function performLogin(email, password) {
+    setLoading(true);
+    const startedAt = Date.now();
+    try {
+      const response = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, password }),
+      });
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.error || "Invalid email or password.");
+      }
+
+      const elapsed = Date.now() - startedAt;
+      const remaining = Math.max(0, MIN_WAIT_MS - elapsed);
+      if (remaining > 0) {
+        await new Promise((resolve) => setTimeout(resolve, remaining));
+      }
+
+      if (loginShell) {
+        loginShell.classList.add("is-redirecting");
+      }
+      window.location.assign(data.redirect_url || "/");
+    } catch (err) {
+      setLoading(false);
+      showError(err.message || "Unable to sign in right now.");
+    }
+  }
+
   if (autofillBtn) {
     autofillBtn.addEventListener("click", () => {
       if (authMode !== "signin") {
@@ -111,6 +149,18 @@
       if (emailInput) emailInput.value = DEMO_EMAIL;
       if (passwordInput) passwordInput.value = DEMO_PASSWORD;
       if (submitBtn) submitBtn.focus();
+    });
+  }
+
+  if (instantDemoBtn) {
+    instantDemoBtn.addEventListener("click", () => {
+      if (authMode !== "signin") {
+        setAuthMode("signin");
+      }
+      clearError();
+      if (emailInput) emailInput.value = DEMO_EMAIL;
+      if (passwordInput) passwordInput.value = DEMO_PASSWORD;
+      performLogin(DEMO_EMAIL, DEMO_PASSWORD);
     });
   }
 
@@ -150,13 +200,15 @@
         return;
       }
 
+      if (authMode === "signin") {
+        await performLogin(email, password);
+        return;
+      }
+
       setLoading(true);
       const startedAt = Date.now();
-      const endpoint = authMode === "register" ? "/api/auth/register" : "/api/auth/login";
-      const payload =
-        authMode === "register"
-          ? { email, password, confirm_password: confirmPassword }
-          : { email, password };
+      const endpoint = "/api/auth/register";
+      const payload = { email, password, confirm_password: confirmPassword };
 
       try {
         const response = await fetch(endpoint, {
@@ -167,12 +219,7 @@
         const data = await response.json();
 
         if (!response.ok) {
-          throw new Error(
-            data.error ||
-              (authMode === "register"
-                ? "Unable to create account."
-                : "Invalid email or password.")
-          );
+          throw new Error(data.error || "Unable to create account.");
         }
 
         const elapsed = Date.now() - startedAt;
@@ -187,12 +234,7 @@
         window.location.assign(data.redirect_url || "/");
       } catch (err) {
         setLoading(false);
-        showError(
-          err.message ||
-            (authMode === "register"
-              ? "Unable to create account right now."
-              : "Unable to sign in right now.")
-        );
+        showError(err.message || "Unable to create account right now.");
       }
     });
   }

@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 from pydantic import ValidationError
 
+from services.decision_slots import TEMPLATE_PROFILES, normalize_template_id
 from services.input_guard import InputGuard, SanitizedInput
 from services.llm_provider import LLMProvider, LLMProviderError, LLMResponse
 from services.quote_gate import QuoteGate
@@ -100,8 +101,15 @@ class QuoteLockedExtractor:
         raw_client_text: str,
         *,
         sanitized: SanitizedInput | None = None,
+        template_id: str | None = None,
     ) -> ExtractionPipelineResult:
         sanitized_input = sanitized or self.input_guard.sanitize(raw_client_text)
+        clean_tmpl = normalize_template_id(template_id)
+        tmpl_hint = (
+            TEMPLATE_PROFILES.get(clean_tmpl, {}).get("extractor_hint", "")
+            if clean_tmpl
+            else ""
+        )
 
         schema_hint = {
             "project_title": "Short project title",
@@ -149,6 +157,7 @@ class QuoteLockedExtractor:
             "4. Preserve Indian units/conventions (INR / ₹, kg/grams, IST) faithfully from the message.\n"
             "5. Set `is_deliverable: true` on `confirmed` items that represent tangible deliverables or order items.\n"
             "6. Keep JSON compact and concise (max 6 items per list, short summaries/questions) so output never truncates."
+            + (f"\n7. {tmpl_hint}" if tmpl_hint else "")
         )
 
         validated: list[ExtractionResult] = []

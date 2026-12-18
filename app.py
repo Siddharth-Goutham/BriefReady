@@ -15,7 +15,7 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 
 from config import Config
 from services.builder_agents import BuilderAgentError, ParallelBuilderGraph
-from services.decision_slots import DEFAULT_HOURLY_RATE
+from services.decision_slots import DEFAULT_HOURLY_RATE, normalize_template_id
 from services.demo_store import (
     DEMO_ACCOUNT,
     DEMO_WORKSPACE_TOKEN,
@@ -475,8 +475,9 @@ def create_app(
         if not token:
             return jsonify({"error": "Authentication required."}), 401
         key_id, key_secret = _razorpay_credentials()
+        rzp_configured = bool(key_id and key_secret)
         billing = demo_store.get_billing_status(
-            token, razorpay_configured=bool(key_id and key_secret)
+            token, razorpay_configured=rzp_configured
         )
         if billing["plan_tier"] not in ("pro", "studio"):
             return (
@@ -495,6 +496,11 @@ def create_app(
         if brief is None:
             return jsonify({"error": "Brief not found."}), 404
 
+        profile = demo_store.get_profile(
+            token,
+            email=session.get("demo_user_email") or "",
+            razorpay_configured=rzp_configured,
+        )
         share_url = (
             url_for("client_share_page", slug=brief["share_slug"], _external=True)
             if brief.get("share_slug")
@@ -505,6 +511,7 @@ def create_app(
             plan_tier=billing["plan_tier"],
             share_url=share_url,
             company_name=billing.get("company_name") or "",
+            display_name=profile.get("display_name") or "",
         )
         filename = safe_pdf_filename(brief.get("project_title"))
         return Response(
@@ -834,6 +841,7 @@ def create_app(
     def extract_scope():
         payload = request.get_json(silent=True) or {}
         token = session.get("workspace_token")
+        raw_template_id = normalize_template_id(payload.get("template_id"))
         if token:
             key_id, key_secret = _razorpay_credentials()
             allowed, billing = demo_store.can_create_brief(
@@ -852,6 +860,8 @@ def create_app(
                     ),
                     402,
                 )
+            if billing["plan_tier"] != "studio":
+                raw_template_id = None
 
         raw_message = payload.get("message")
         if raw_message is None:
@@ -870,7 +880,9 @@ def create_app(
 
         model_sig = f"{active_provider.primary.model}|{active_provider.fallback.model}"
         cache_key = compute_extract_cache_key(
-            guarded.sanitized_text, model_signature=model_sig
+            guarded.sanitized_text,
+            model_signature=model_sig,
+            template_id=raw_template_id,
         )
 
         if not bypass_cache:
@@ -880,6 +892,7 @@ def create_app(
                     {
                         **cached,
                         "sanitized_text": guarded.sanitized_text,
+                        "template_id": raw_template_id,
                         "guard": {
                             "original_length": guarded.original_length,
                             "sanitized_length": guarded.sanitized_length,
@@ -891,7 +904,9 @@ def create_app(
                 )
 
         try:
-            result = active_extractor.extract(raw_message, sanitized=guarded)
+            result = active_extractor.extract(
+                raw_message, sanitized=guarded, template_id=raw_template_id
+            )
         except InputGuardError as exc:
             return jsonify({"error": str(exc)}), 400
         except (LLMProviderError, ExtractorError) as exc:
@@ -901,6 +916,7 @@ def create_app(
             "project_title": result.gate_result.extraction.project_title,
             "brief_markdown": result.brief_markdown,
             "sanitized_text": result.sanitized.sanitized_text,
+            "template_id": raw_template_id,
             "extraction": result.gate_result.extraction.model_dump(),
             "quote_gate": {
                 "verified_count": result.gate_result.verified_count,
@@ -1018,6 +1034,15 @@ def create_app(
         active_provider: LLMProvider = app.extensions["llm_provider"]
         active_cache: ScopeCacheStore = app.extensions["scope_cache"]
         bypass_cache = bool(payload.get("bypass_cache") or payload.get("force_refresh"))
+        raw_template_id = normalize_template_id(payload.get("template_id"))
+        token = session.get("workspace_token")
+        if token and raw_template_id:
+            key_id, key_secret = _razorpay_credentials()
+            billing = demo_store.get_billing_status(
+                token, razorpay_configured=bool(key_id and key_secret)
+            )
+            if billing["plan_tier"] != "studio":
+                raw_template_id = None
 
         model_sig = f"{active_provider.primary.model}|{active_provider.fallback.model}"
         forks_cache_key = compute_forks_cache_key(
@@ -1027,6 +1052,7 @@ def create_app(
             missing=[item.model_dump() for item in missing],
             hourly_rate=hourly_rate,
             model_signature=model_sig,
+            template_id=raw_template_id,
         )
 
         if not bypass_cache:
@@ -1040,6 +1066,7 @@ def create_app(
                 confirmed=locked_confirmed,
                 unclear=unclear,
                 missing=missing,
+                template_id=raw_template_id,
             )
             analysis = active_engine.analyze(
                 builder_result,
@@ -1047,6 +1074,7 @@ def create_app(
                 unclear=unclear,
                 missing=missing,
                 hourly_rate=hourly_rate,
+                template_id=raw_template_id,
             )
         except BuilderAgentError as exc:
             app.logger.warning(
@@ -1058,8 +1086,10 @@ def create_app(
                 unclear=unclear,
                 missing=missing,
                 hourly_rate=hourly_rate,
+                template_id=raw_template_id,
             )
         analysis_payload = analysis.model_dump()
+        analysis_payload["template_id"] = raw_template_id
         active_cache.set_forks(forks_cache_key, analysis_payload)
         return jsonify(analysis_payload)
 

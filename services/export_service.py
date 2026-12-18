@@ -253,10 +253,12 @@ def build_scope_agreement_pdf(
     plan_tier: str = "pro",
     share_url: str | None = None,
     company_name: str = "",
+    display_name: str = "",
 ) -> bytes:
     """Render a clean, printable Branded PDF Scope Agreement using fpdf2."""
     studio_branded = plan_tier == "studio"
     clean_company = " ".join((company_name or "").strip().split())
+    clean_display_name = " ".join((display_name or "").strip().split())
     title = (brief.get("project_title") or "").strip() or "Client Project Brief"
     status_code = brief.get("status") or "draft"
     status_label = _STATUS_LABELS.get(status_code, "Draft")
@@ -329,6 +331,8 @@ def build_scope_agreement_pdf(
         new_x=XPos.LMARGIN,
         new_y=YPos.NEXT,
     )
+    if clean_display_name:
+        _write_block(5.5, f"Prepared by: {clean_display_name}")
     if share_url:
         _write_block(5.5, f"Client Decision Link: {share_url}")
 

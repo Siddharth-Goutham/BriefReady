@@ -12,10 +12,12 @@ from pydantic import ValidationError
 
 from services.decision_slots import (
     EFFORT_TABLES_BY_DOMAIN,
+    TEMPLATE_PROFILES,
     ProjectDomain,
-    detect_project_domain,
     get_slot_label,
     normalize_builder_slots,
+    normalize_template_id,
+    resolve_domain_for_template,
 )
 from services.input_guard import wrap_untrusted_text
 from services.llm_provider import LLMProvider, LLMProviderError
@@ -33,6 +35,7 @@ class BuilderAgentError(RuntimeError):
 
 class _BuilderGraphState(TypedDict):
     domain: ProjectDomain
+    template_id: str | None
     sanitized_text: str
     confirmed: list[dict]
     unclear: list[dict]
@@ -116,11 +119,11 @@ def _parse_builder_json(raw_text: str) -> dict:
     return parsed
 
 
-def _format_slot_guide(domain: ProjectDomain) -> str:
+def _format_slot_guide(domain: ProjectDomain, *, template_id: str | None = None) -> str:
     table = EFFORT_TABLES_BY_DOMAIN[domain]
     lines: list[str] = []
     for slot, options in table.items():
-        slot_title = get_slot_label(slot, domain=domain)
+        slot_title = get_slot_label(slot, domain=domain, template_id=template_id)
         opts_desc = " | ".join(f'"{k}" ({m.label})' for k, m in options.items())
         lines.append(f"- {slot} [{slot_title}]: {opts_desc}")
     return "\n".join(lines)
@@ -136,11 +139,18 @@ def _build_prompt(
     role: str,
     *,
     domain: ProjectDomain,
+    template_id: str | None = None,
     sanitized_text: str,
     confirmed: list[dict],
     unclear: list[dict],
     missing: list[dict],
 ) -> list[dict[str, str]]:
+    clean_tmpl = normalize_template_id(template_id)
+    template_note = (
+        TEMPLATE_PROFILES.get(clean_tmpl, {}).get("builder_hint", "")
+        if clean_tmpl
+        else ""
+    )
     domain_note = (
         "PROJECT CONTEXT: Physical product / custom food or bakery order (e.g., Indian cake/shop order, "
         "INR pricing, kg/g weights, IST pickup/delivery, UPI/WhatsApp ordering, eggless/gluten-free add-ons). "
@@ -148,6 +158,8 @@ def _build_prompt(
         if domain == "product_order"
         else "PROJECT CONTEXT: Digital / website build (Indian market conventions, INR pricing, IST scheduling)."
     )
+    if template_note:
+        domain_note = f"{domain_note}\n{template_note}"
 
     confirmed_lines = [
         f'- {item["topic"]}: {item["summary"]} (Quote: "{item["quote"]}")'
@@ -176,7 +188,7 @@ def _build_prompt(
         + "\n\nMISSING ITEMS:\n"
         + "\n".join(missing_lines)
         + "\n\nSLOT GUIDE (pick ONE exact quoted option key per slot):\n"
-        + _format_slot_guide(domain)
+        + _format_slot_guide(domain, template_id=template_id)
         + "\n\nReturn ONLY a flat JSON object with the exact 10 string keys and flat string option keys "
         "(no nested objects, no prose, no markdown fences), e.g.:\n"
         + _flat_template(domain)
@@ -213,9 +225,11 @@ class ParallelBuilderGraph:
                 time.sleep(offset)
 
         domain = state["domain"]
+        template_id = state.get("template_id")
         messages = _build_prompt(
             role,
             domain=domain,
+            template_id=template_id,
             sanitized_text=state["sanitized_text"],
             confirmed=state["confirmed"],
             unclear=state["unclear"],
@@ -269,13 +283,17 @@ class ParallelBuilderGraph:
         unclear: list[UnclearItem] | None = None,
         missing: list[MissingItem] | None = None,
         domain: ProjectDomain | None = None,
+        template_id: str | None = None,
     ) -> BuilderRunResult:
-        resolved_domain = domain or detect_project_domain(
+        clean_tmpl = normalize_template_id(template_id)
+        resolved_domain = domain or resolve_domain_for_template(
+            clean_tmpl,
             sanitized_text,
             [item.summary for item in confirmed],
         )
         initial_state: _BuilderGraphState = {
             "domain": resolved_domain,
+            "template_id": clean_tmpl,
             "sanitized_text": sanitized_text,
             "confirmed": [item.model_dump() for item in confirmed],
             "unclear": [item.model_dump() for item in (unclear or [])],

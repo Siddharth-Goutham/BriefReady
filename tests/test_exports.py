@@ -282,6 +282,17 @@ class TestPhase2ExportsAndPlanGating(unittest.TestCase):
         self.assertEqual(studio_wa.status_code, 200)
         self.assertIn("*BriefReady Studio", studio_wa.get_json()["summary"])
 
+        # Setting profile display_name renders "Prepared by:" in PDF exports
+        profile_resp = self.client.put(
+            "/api/profile",
+            json={"display_name": "Siddharth Goutham"},
+        )
+        self.assertEqual(profile_resp.status_code, 200)
+        named_pdf = self.client.get(f"/api/briefs/{brief_key}/export/pdf")
+        self.assertEqual(named_pdf.status_code, 200)
+        named_pdf_text = _extract_pdf_text_chunks(named_pdf.data)
+        self.assertIn("Prepared by: Siddharth Goutham", named_pdf_text)
+
 
 if __name__ == "__main__":
     unittest.main()
