@@ -247,9 +247,16 @@ node --check static/js/fork_previews.js
 
 ## 8. Roadmap
 
-## 8. Roadmap
+BriefReady is currently a live, revenue-ready MVP built around a freemium funnel (**Starter ₹0 → Pro ₹199/mo → Studio ₹499/mo**). Next-phase priorities focus on **increasing conversion, lowering client drop-off, and expanding agency ARPU**:
 
-- **Multi-Seat Studio Teams & Role-Based Access:** Expand the shared Studio workspace with individual team member accounts, email invites, role-based permissions (`Owner` / `Editor` / `Viewer`), and optional SSO / Google OAuth sign-in.
-- **Live Razorpay Subscriptions & Webhooks:** Upgrade from the current optional test-mode checkout (activated only when `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET` are set) to full live subscriptions with automated webhook-driven renewals, invoices, and plan lifecycle sync.
-- **Custom Deliverable Clause Library:** Allow Studio users to attach reusable milestone schedules, revision caps, and payment terms into Domain Templates and exported PDF agreements.
-- **Direct WhatsApp Cloud / Email Delivery:** Send `/share/<slug>` links and locked PDF agreements to clients in one click without leaving BriefReady.
+### Phase 1: Monetization & Conversion (0–3 Months)
+- **Live Subscription Billing & Automated Renewals:** Transition from optional Razorpay test-mode checkout to live recurring subscriptions with webhook-driven invoicing, dunning, and automated plan sync—unlocking predictable Monthly Recurring Revenue (MRR).
+- **Direct Client Dispatch (WhatsApp Cloud & Email):** Send `/share/<slug>` links and locked PDF agreements straight from the workspace instead of manual copy-paste, reducing quote-to-sign-off friction and shortening deal-closing cycles.
+
+### Phase 2: Retention & Upsell (3–6 Months)
+- **Reusable Clause & Milestone Library:** Let Pro and Studio users attach saved payment schedules, revision caps, and standard terms into Domain Templates and PDF agreements—turning BriefReady from a scoping tool into a daily operating system that drives sticky retention.
+- **Custom Domain Template Builder:** Allow Studio customers to create and save proprietary scoping templates, extraction hints, and default INR rate cards tailored to their niche—reinforcing the **Studio (`₹499/mo`)** upgrade trigger.
+
+### Phase 3: Agency Expansion & Higher ARPU (6–12 Months)
+- **Multi-Seat Studio Teams & Role-Based Access:** Expand the shared Studio workspace with individual member logins, email invites, and permissions (`Owner` / `Editor` / `Viewer`), shifting pricing toward per-seat agency plans and higher LTV.
+- **Scope-to-Invoice & Payment Collection:** Connect locked `/share/<slug>` agreements directly to milestone deposit links (UPI / Razorpay), capturing measurable ROI by moving clients from scope approval to paid advance in a single flow.
