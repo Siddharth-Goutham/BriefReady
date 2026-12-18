@@ -247,7 +247,9 @@ node --check static/js/fork_previews.js
 
 ## 8. Roadmap
 
-- **Google OAuth & Team Invites:** Add one-click Google OAuth sign-in alongside email/password accounts and role-based team member invites inside Studio workspaces.
-- **Live Razorpay Subscriptions & Webhooks:** Move from test-mode order verification to automated webhook-driven renewals, invoices, and plan lifecycle sync.
-- **Custom Deliverable Clause Library:** Allow Studio users to attach reusable milestone schedules, revision caps, and payment terms into Domain Templates and PDF agreements.
+## 8. Roadmap
+
+- **Multi-Seat Studio Teams & Role-Based Access:** Expand the shared Studio workspace with individual team member accounts, email invites, role-based permissions (`Owner` / `Editor` / `Viewer`), and optional SSO / Google OAuth sign-in.
+- **Live Razorpay Subscriptions & Webhooks:** Upgrade from the current optional test-mode checkout (activated only when `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET` are set) to full live subscriptions with automated webhook-driven renewals, invoices, and plan lifecycle sync.
+- **Custom Deliverable Clause Library:** Allow Studio users to attach reusable milestone schedules, revision caps, and payment terms into Domain Templates and exported PDF agreements.
 - **Direct WhatsApp Cloud / Email Delivery:** Send `/share/<slug>` links and locked PDF agreements to clients in one click without leaving BriefReady.
