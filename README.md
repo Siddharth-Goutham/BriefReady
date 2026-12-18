@@ -247,16 +247,19 @@ node --check static/js/fork_previews.js
 
 ## 8. Roadmap
 
-BriefReady is currently a live, revenue-ready MVP built around a freemium funnel (**Starter ₹0 → Pro ₹199/mo → Studio ₹499/mo**). Next-phase priorities focus on **increasing conversion, lowering client drop-off, and expanding agency ARPU**:
+BriefReady is currently a live freemium SaaS MVP (**Starter ₹0 → Pro ₹199/mo → Studio ₹499/mo**). Our next 12 months combine **product expansion, customer acquisition, and monetization** to scale from an early MVP into a self-sustaining SaaS business.
 
-### Phase 1: Monetization & Conversion (0–3 Months)
-- **Live Subscription Billing & Automated Renewals:** Transition from optional Razorpay test-mode checkout to live recurring subscriptions with webhook-driven invoicing, dunning, and automated plan sync—unlocking predictable Monthly Recurring Revenue (MRR).
-- **Direct Client Dispatch (WhatsApp Cloud & Email):** Send `/share/<slug>` links and locked PDF agreements straight from the workspace instead of manual copy-paste, reducing quote-to-sign-off friction and shortening deal-closing cycles.
+### Phase 1: Launch, Acquisition & Live Revenue (Months 1–3)
+- **Go-To-Market & Viral Loop:** Drive initial organic growth through freelancer, agency, and custom-order communities (LinkedIn, X, Reddit, indie WhatsApp groups), using the public `/share/<slug>` client link itself as a built-in *"Powered by BriefReady"* acquisition loop—every quote sent turns a client into a potential user.
+- **Content & Demo-Led Advertising:** Publish short side-by-side demo reels (*"messy WhatsApp thread → priced A/B scope in 15 seconds"*), targeted search ads for scope-agreement and freelance-quote templates, and a lightweight SEO landing page around niche scoping workflows (web dev, branding, events, consulting).
+- **Live Billing & Frictionless Activation:** Upgrade from optional Razorpay test-mode checkout to live recurring subscriptions with webhook-driven invoicing and renewals, converting high-intent **Starter** users who hit the 3-brief monthly cap into **Pro (`₹199/mo`)**.
+- **Patch & Reliability Cadence:** Maintain weekly telemetry-driven bug fixes, tighter LLM fallback tuning, and onboarding refinements based on real user drop-off points.
 
-### Phase 2: Retention & Upsell (3–6 Months)
-- **Reusable Clause & Milestone Library:** Let Pro and Studio users attach saved payment schedules, revision caps, and standard terms into Domain Templates and PDF agreements—turning BriefReady from a scoping tool into a daily operating system that drives sticky retention.
-- **Custom Domain Template Builder:** Allow Studio customers to create and save proprietary scoping templates, extraction hints, and default INR rate cards tailored to their niche—reinforcing the **Studio (`₹499/mo`)** upgrade trigger.
+### Phase 2: Retention, Partnerships & Mid-Market Upsell (Months 4–6)
+- **Outbound Sales & Agency Partnerships:** Pitch boutique design studios, dev shops, and event agencies directly with personalized sample briefs, plus partner with freelancer cohorts, bootcamps, and business-template creators for referral commissions.
+- **Direct Client Dispatch (WhatsApp Cloud & Email):** Send `/share/<slug>` links and locked PDF agreements straight from the workspace to cut quote-to-sign-off friction and shorten sales cycles.
+- **Sticky Pro/Studio Upgrades:** Ship a reusable **Clause & Milestone Library** and **Custom Domain Template Builder** so agencies standardize their entire scoping playbook inside BriefReady—driving higher retention and **Studio (`₹499/mo`)** upgrades.
 
-### Phase 3: Agency Expansion & Higher ARPU (6–12 Months)
-- **Multi-Seat Studio Teams & Role-Based Access:** Expand the shared Studio workspace with individual member logins, email invites, and permissions (`Owner` / `Editor` / `Viewer`), shifting pricing toward per-seat agency plans and higher LTV.
-- **Scope-to-Invoice & Payment Collection:** Connect locked `/share/<slug>` agreements directly to milestone deposit links (UPI / Razorpay), capturing measurable ROI by moving clients from scope approval to paid advance in a single flow.
+### Phase 3: Team Expansion & Higher LTV (Months 7–12)
+- **Multi-Seat Studio Plans & Role-Based Access:** Expand the shared Studio workspace with individual member logins, email invites, and permissions (`Owner` / `Editor` / `Viewer`), shifting pricing toward per-seat agency plans and higher Average Revenue Per User (ARPU).
+- **Scope-to-Payment Collection:** Connect locked `/share/<slug>` agreements directly to milestone deposit links (UPI / Razorpay) so users move from scope approval to collected advance in one flow—directly tying BriefReady to measurable customer ROI.
