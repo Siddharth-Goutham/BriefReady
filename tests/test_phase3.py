@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -445,6 +447,850 @@ class TestPhase3TemplatesForkEditorAndStudioBranding(unittest.TestCase):
         studio_data = studio_forks_resp.get_json()
         self.assertEqual(studio_data["template_id"], "custom_orders")
         self.assertEqual(studio_data["domain"], "product_order")
+
+    def test_fork_delete_confirmation_modal_ui_and_share_sync(self):
+        # 1. Flask HTML + backend /share/<slug> sync & Client Locked protection
+        self._login()
+        self._upgrade("pro")
+
+        brief = self._create_sample_brief()
+        brief_key = brief["brief_key"]
+
+        # Seed two forks so deleting one leaves the other synced to /share/<slug>
+        two_forks = [
+            _sample_forks()["forks"][0],
+            {
+                "slot": "custom_payment_flow",
+                "title": "Razorpay & UPI Checkout",
+                "included": True,
+                "option_a": {
+                    "label": "Static UPI QR Code",
+                    "description": "Manual verification",
+                    "hours": 2,
+                },
+                "option_b": {
+                    "label": "Automated Razorpay Checkout",
+                    "description": "Instant receipts",
+                    "hours": 6,
+                },
+            },
+        ]
+        seed_res = self.client.put(
+            f"/api/briefs/{brief_key}/forks",
+            json={"forks": two_forks, "hourly_rate": 1000, "domain": "digital_web"},
+        )
+        self.assertEqual(seed_res.status_code, 200)
+
+        share_res = self.client.post(
+            "/api/share",
+            json={
+                "brief_key": brief_key,
+                "project_title": brief["project_title"],
+                "confirmed": _sample_extraction()["extraction"]["confirmed"],
+                "forks": seed_res.get_json()["brief"]["fork_analysis"]["forks"],
+                "hourly_rate": 1000,
+                "brief_draft": brief["brief_draft"],
+            },
+        )
+        self.assertEqual(share_res.status_code, 200)
+        slug = share_res.get_json()["slug"]
+
+        html = self.client.get("/").get_data(as_text=True)
+        self.assertIn('id="confirm-delete-fork-modal"', html)
+        self.assertIn('id="confirm-delete-fork-cancel-btn"', html)
+        self.assertIn('id="confirm-delete-fork-submit-btn"', html)
+        self.assertIn("btn-danger", html)
+        self.assertIn(
+            "Deleting this fork removes it from your workspace and updates the shared client link if already sent.",
+            html,
+        )
+        self.assertNotIn("/share/&lt;slug&gt;", html)
+        self.assertNotIn("/share/<slug>", html)
+
+        # Delete first fork -> server brief and /share/<slug> both drop it cleanly
+        remaining_only = [two_forks[1]]
+        del_res = self.client.put(
+            f"/api/briefs/{brief_key}/forks",
+            json={"forks": remaining_only, "hourly_rate": 1000, "domain": "digital_web"},
+        )
+        self.assertEqual(del_res.status_code, 200)
+        self.assertEqual(len(del_res.get_json()["brief"]["fork_analysis"]["forks"]), 1)
+
+        share_html = self.client.get(f"/share/{slug}").get_data(as_text=True)
+        match = re.search(
+            r'<script id="share-bootstrap-data" type="application/json">(.*?)</script>',
+            share_html,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(match)
+        share_payload = json.loads(match.group(1))
+        self.assertEqual(len(share_payload["forks"]), 1)
+        self.assertEqual(share_payload["forks"][0]["slot"], "custom_payment_flow")
+
+        # Once client locks /share/<slug>, deleting remaining fork returns 409 BRIEF_IMMUTABLE
+        lock_res = self.app.test_client().post(
+            f"/api/share/{slug}/lock",
+            json={"choices": {"custom_payment_flow": "option_a"}},
+        )
+        self.assertEqual(lock_res.status_code, 200)
+
+        blocked_res = self.client.put(
+            f"/api/briefs/{brief_key}/forks",
+            json={"forks": [], "hourly_rate": 1000, "domain": "digital_web"},
+        )
+        self.assertEqual(blocked_res.status_code, 409)
+        self.assertEqual(blocked_res.get_json()["code"], "BRIEF_IMMUTABLE")
+
+        after_blocked = self.client.get(f"/api/workspace/briefs/{brief_key}").get_json()["brief"]
+        self.assertEqual(len(after_blocked["fork_analysis"]["forks"]), 1)
+
+        # 2. Frontend JS behavioral verification via Node VM DOM harness
+        node_bin = shutil.which("node")
+        if not node_bin:
+            self.skipTest("node runtime unavailable")
+
+        script = r"""
+const assert = require("assert");
+const fs = require("fs");
+const vm = require("vm");
+
+function makeClassList(node) {
+  const classes = new Set();
+  return {
+    add(...names) { names.forEach((n) => classes.add(n)); },
+    remove(...names) { names.forEach((n) => classes.delete(n)); },
+    toggle(name, force) {
+      if (force === undefined) {
+        if (classes.has(name)) classes.delete(name);
+        else classes.add(name);
+      } else if (force) {
+        classes.add(name);
+      } else {
+        classes.delete(name);
+      }
+    },
+    contains(name) { return classes.has(name); },
+  };
+}
+
+let activeEl = null;
+const byId = new Map();
+const docListeners = {};
+
+function makeNode(tag, id = "") {
+  const listeners = {};
+  const node = {
+    tagName: tag.toUpperCase(),
+    id,
+    _className: "",
+    _text: "",
+    value: "",
+    type: "",
+    checked: false,
+    disabled: false,
+    readOnly: false,
+    hidden: false,
+    placeholder: "",
+    dataset: {},
+    style: {},
+    attributes: {},
+    children: [],
+    parentNode: null,
+    classList: null,
+    set className(v) {
+      this._className = String(v || "");
+      this.classList = makeClassList(this);
+      this._className.split(/\s+/).filter(Boolean).forEach((c) => this.classList.add(c));
+    },
+    get className() { return this._className; },
+    append(...kids) {
+      for (const k of kids) {
+        if (typeof k === "string") this.children.push(makeTextNode(k));
+        else this.appendChild(k);
+      }
+    },
+    appendChild(k) { k.parentNode = this; this.children.push(k); return k; },
+    remove() {
+      if (this.parentNode) {
+        this.parentNode.children = this.parentNode.children.filter((c) => c !== this);
+        this.parentNode = null;
+      }
+    },
+    addEventListener(evt, fn) {
+      if (!listeners[evt]) listeners[evt] = [];
+      listeners[evt].push(fn);
+    },
+    dispatchEvent(evtObj) {
+      const event = typeof evtObj === "string" ? { type: evtObj } : evtObj;
+      if (!event.target) event.target = this;
+      if (!event.stopPropagation) event.stopPropagation = () => {};
+      if (!event.preventDefault) event.preventDefault = () => {};
+      (listeners[event.type] || []).forEach((fn) => fn(event));
+    },
+    click() { this.dispatchEvent({ type: "click", target: this }); },
+    focus() { activeEl = this; },
+    select() {},
+    setAttribute(k, v) { this.attributes[k] = String(v); },
+    getAttribute(k) { return this.attributes[k] ?? null; },
+    removeAttribute(k) { delete this.attributes[k]; },
+    contains(other) {
+      if (!other) return false;
+      if (other === this) return true;
+      return this.children.some((c) => c.contains && c.contains(other));
+    },
+    querySelector(sel) {
+      if (sel.startsWith(".")) {
+        const cls = sel.slice(1);
+        for (const c of this.children) {
+          if (c.classList && c.classList.contains(cls)) return c;
+          const nested = c.querySelector && c.querySelector(sel);
+          if (nested) return nested;
+        }
+      }
+      return null;
+    },
+    querySelectorAll(sel) {
+      const out = [];
+      if (sel.startsWith(".")) {
+        const cls = sel.slice(1);
+        for (const c of this.children) {
+          if (c.classList && c.classList.contains(cls)) out.push(c);
+          if (c.querySelectorAll) out.push(...c.querySelectorAll(sel));
+        }
+      }
+      return out;
+    },
+    get firstElementChild() { return this.children[0] || null; },
+    get lastElementChild() { return this.children[this.children.length - 1] || null; },
+    set textContent(v) { this._text = String(v ?? ""); this.children = []; },
+    get textContent() {
+      if (this.children.length) return this._text + this.children.map((c) => c.textContent).join(" ");
+      return this._text;
+    },
+    set innerHTML(v) { if (!v) { this.children = []; this._text = ""; } },
+  };
+  node.classList = makeClassList(node);
+  return node;
+}
+
+function makeTextNode(text) {
+  return { tagName: "#TEXT", textContent: String(text ?? ""), children: [] };
+}
+
+function ensureEl(id, tag = "div") {
+  if (!byId.has(id)) byId.set(id, makeNode(tag, id));
+  return byId.get(id);
+}
+
+const initialForks = [
+  {
+    rank: 1,
+    slot: "booking_scheduling",
+    title: "Booking & Scheduling",
+    slot_label: "Booking & Scheduling",
+    included: true,
+    option_a: { option: "request_callback", label: "Callback Form", description: "Phone callback", hours: 3, cost: 3000 },
+    option_b: { option: "live_calendar", label: "Live Calendar", description: "Real-time booking", hours: 10, cost: 10000 },
+    hours_swing: 7,
+    cost_swing: 7000,
+  },
+  {
+    rank: 2,
+    slot: "custom_payment",
+    title: "UPI & Payment Setup",
+    slot_label: "UPI & Payment Setup",
+    included: true,
+    option_a: { option: "option_a", label: "Static UPI QR", description: "Zero fee", hours: 2, cost: 2000 },
+    option_b: { option: "option_b", label: "Razorpay Checkout", description: "Auto invoice", hours: 6, cost: 6000 },
+    hours_swing: 4,
+    cost_swing: 4000,
+  },
+];
+
+const initialBrief = {
+  brief_key: "brief-demo-1",
+  project_title: "Clinic Website",
+  status: "sent",
+  share_slug: "abc123",
+  share_data: { slug: "abc123", locked_at: null, forks: initialForks },
+  hourly_rate: 1000,
+  domain: "digital_web",
+  fork_analysis: { domain: "digital_web", hourly_rate: 1000, forks: initialForks },
+};
+
+const bootstrapEl = ensureEl("demo-bootstrap-data", "script");
+bootstrapEl.textContent = JSON.stringify({
+  user_email: "pro@example.com",
+  workspace_token: "ws_pro_1",
+  briefs: [initialBrief],
+  billing: { plan_tier: "pro", plan_name: "Pro", monthly_used: 1, monthly_limit: null, quota_exceeded: false },
+  templates: [],
+});
+
+const confirmDeleteModal = ensureEl("confirm-delete-fork-modal");
+confirmDeleteModal.hidden = true;
+ensureEl("confirm-done-modal").hidden = true;
+ensureEl("pricing-modal").hidden = true;
+ensureEl("profile-modal").hidden = true;
+ensureEl("hourly-rate-input", "input").value = "1000";
+ensureEl("client-message", "textarea").dataset.maxChars = "8000";
+
+const storageMap = new Map();
+storageMap.set("briefready.client_scope.v5", JSON.stringify({
+  clientMessage: "Need clinic site",
+  briefTitle: "Clinic Website",
+  briefContent: "Scope brief",
+  forkAnalysis: { domain: "digital_web", hourly_rate: 1000, forks: initialForks },
+  shareSlug: "abc123",
+  lockedShareData: { slug: "abc123", locked_at: null },
+  activeBriefKey: "brief-demo-1",
+  activeBriefStatus: "sent",
+}));
+
+const fetchCalls = [];
+let nextPutMode = "success";
+let pendingResolve = null;
+
+function mockFetch(url, opts = {}) {
+  fetchCalls.push({ url, method: opts.method || "GET", body: opts.body ? JSON.parse(opts.body) : null });
+  if (url === "/api/briefs/brief-demo-1/forks" && opts.method === "PUT") {
+    return new Promise((resolve) => {
+      pendingResolve = () => {
+        if (nextPutMode === "locked409") {
+          resolve({
+            ok: false,
+            status: 409,
+            async json() { return { error: "Cannot edit forks on a locked or completed brief.", code: "BRIEF_IMMUTABLE" }; },
+          });
+          return;
+        }
+        const remaining = JSON.parse(opts.body).forks;
+        const updatedBrief = {
+          ...initialBrief,
+          fork_analysis: { domain: "digital_web", hourly_rate: 1000, forks: remaining },
+          share_data: { slug: "abc123", locked_at: null, forks: remaining },
+        };
+        resolve({
+          ok: true,
+          status: 200,
+          async json() { return { brief: updatedBrief, briefs: [updatedBrief], billing: { plan_tier: "pro", plan_name: "Pro", monthly_used: 1 } }; },
+        });
+      };
+    });
+  }
+  return Promise.resolve({
+    ok: true,
+    status: 200,
+    async json() { return { slug: "abc123", locked_at: null, briefs: [initialBrief] }; },
+  });
+}
+
+const documentObj = {
+  body: makeNode("body"),
+  visibilityState: "visible",
+  get activeElement() { return activeEl; },
+  getElementById(id) { return ensureEl(id); },
+  querySelectorAll(sel) { return []; },
+  createElement(tag) { return makeNode(tag); },
+  createTextNode(t) { return makeTextNode(t); },
+  contains(node) {
+    for (const root of byId.values()) {
+      if (root === node || (root.contains && root.contains(node))) return true;
+    }
+    return false;
+  },
+  addEventListener(evt, fn) {
+    if (!docListeners[evt]) docListeners[evt] = [];
+    docListeners[evt].push(fn);
+  },
+  dispatchEvent(evtObj) {
+    (docListeners[evtObj.type] || []).forEach((fn) => fn(evtObj));
+  },
+};
+
+const ctx = {
+  window: {},
+  document: documentObj,
+  localStorage: {
+    getItem(k) { return storageMap.has(k) ? storageMap.get(k) : null; },
+    setItem(k, v) { storageMap.set(k, String(v)); },
+    removeItem(k) { storageMap.delete(k); },
+  },
+  fetch: mockFetch,
+  setTimeout,
+  clearTimeout,
+  setInterval: () => 1,
+  clearInterval: () => {},
+  requestAnimationFrame: (fn) => fn(),
+  console,
+  URL: { createObjectURL: () => "blob:1", revokeObjectURL: () => {} },
+};
+ctx.window = ctx;
+
+vm.runInNewContext(fs.readFileSync("static/js/fork_previews.js", "utf8"), ctx);
+vm.runInNewContext(fs.readFileSync("static/js/app.js", "utf8"), ctx);
+
+(async () => {
+  const forksList = ensureEl("forks-list");
+  assert.strictEqual(forksList.children.length, 2, "Expected 2 initial fork cards");
+
+  // 1. Open Edit mode -> click Delete -> confirmation modal opens without deleting immediately
+  forksList.children[0].querySelector(".btn-edit-fork").click();
+  const deleteTrigger = forksList.children[0].querySelector(".btn-delete-fork");
+  assert.ok(deleteTrigger, "Delete button should appear in edit mode");
+  deleteTrigger.click();
+
+  assert.strictEqual(confirmDeleteModal.hidden, false, "Delete confirmation modal must open");
+  assert.ok(ensureEl("confirm-delete-fork-target").textContent.includes("Booking & Scheduling"));
+  assert.ok(ensureEl("confirm-delete-fork-target").textContent.includes("Callback Form"));
+  assert.ok(
+    ensureEl("confirm-delete-fork-message").textContent.includes(
+      "updates the shared client link immediately."
+    )
+  );
+  assert.ok(!ensureEl("confirm-delete-fork-message").textContent.includes("/share/"));
+  assert.strictEqual(fetchCalls.filter((c) => c.method === "PUT").length, 0, "No API call before confirm");
+  assert.strictEqual(forksList.children.length, 2, "Fork must remain intact before confirm");
+
+  // 2. Cancel button closes modal, restores focus, and leaves forks untouched
+  ensureEl("confirm-delete-fork-cancel-btn").click();
+  assert.strictEqual(confirmDeleteModal.hidden, true, "Cancel closes confirmation modal");
+  assert.strictEqual(activeEl, deleteTrigger, "Cancel restores focus to Delete trigger");
+  assert.strictEqual(fetchCalls.filter((c) => c.method === "PUT").length, 0);
+  assert.strictEqual(forksList.children.length, 2);
+
+  // 3. Escape key closes modal, restores focus, and leaves forks untouched
+  deleteTrigger.click();
+  assert.strictEqual(confirmDeleteModal.hidden, false);
+  documentObj.dispatchEvent({ type: "keydown", key: "Escape" });
+  assert.strictEqual(confirmDeleteModal.hidden, true, "Escape closes confirmation modal");
+  assert.strictEqual(activeEl, deleteTrigger, "Escape restores focus to Delete trigger");
+  assert.strictEqual(forksList.children.length, 2);
+
+  // 4. Confirming disables submit button in-flight, deletes fork, updates localStorage & status banner
+  deleteTrigger.click();
+  const submitBtn = ensureEl("confirm-delete-fork-submit-btn");
+  submitBtn.click();
+  assert.strictEqual(submitBtn.disabled, true, "Confirm button must be disabled while request is in flight");
+  assert.strictEqual(submitBtn.textContent, "Deleting...");
+  const putCalls = fetchCalls.filter((c) => c.method === "PUT");
+  assert.strictEqual(putCalls.length, 1);
+  assert.strictEqual(putCalls[0].body.forks.length, 1);
+  assert.strictEqual(putCalls[0].body.forks[0].slot, "custom_payment");
+
+  pendingResolve();
+  await new Promise((r) => setTimeout(r, 25));
+
+  assert.strictEqual(confirmDeleteModal.hidden, true, "Modal closes after confirmed deletion");
+  assert.strictEqual(forksList.children.length, 1, "Only remaining fork stays rendered");
+  assert.ok(ensureEl("status-banner").textContent.includes("Deleted"));
+  assert.ok(ensureEl("status-banner").textContent.includes("shared client link"));
+  assert.ok(!ensureEl("status-banner").textContent.includes("/share/"));
+  const savedDraft = JSON.parse(storageMap.get("briefready.client_scope.v5"));
+  assert.strictEqual(savedDraft.forkAnalysis.forks.length, 1);
+
+  // 5. Server 409 lock keeps remaining fork intact and shows error
+  nextPutMode = "locked409";
+  forksList.children[0].querySelector(".btn-edit-fork").click();
+  forksList.children[0].querySelector(".btn-delete-fork").click();
+  submitBtn.click();
+  pendingResolve();
+  await new Promise((r) => setTimeout(r, 25));
+  assert.strictEqual(forksList.children.length, 1, "409 lock response must preserve fork");
+  assert.ok(ensureEl("status-banner").textContent.includes("locked"));
+
+  process.stdout.write("NODE_FORK_DELETE_OK");
+})();
+"""
+        proc = subprocess.run(
+            [node_bin, "-e", script],
+            cwd=str(Path(__file__).resolve().parent.parent),
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(
+            proc.returncode,
+            0,
+            f"Node fork delete harness failed:\nSTDOUT: {proc.stdout}\nSTDERR: {proc.stderr}",
+        )
+        self.assertIn("NODE_FORK_DELETE_OK", proc.stdout)
+
+    def test_loading_states_for_brief_generation_and_fork_rerun(self):
+        self._login()
+        html = self.client.get("/").get_data(as_text=True)
+        for token in (
+            'id="generate-btn-label"',
+            'id="brief-loading-panel"',
+            'id="forks-loading-skeleton"',
+            'id="tab-panels"',
+            "btn-spinner",
+            "skeleton-shimmer",
+            "Extracting scope &amp; grounding quotes...",
+        ):
+            self.assertIn(token, html)
+
+        with self.client.get("/static/css/styles.css") as css_resp:
+            css = css_resp.get_data(as_text=True)
+        self.assertIn("@keyframes briefready-shimmer", css)
+        self.assertIn("@media (prefers-reduced-motion: reduce)", css)
+
+        node_bin = shutil.which("node")
+        if not node_bin:
+            self.skipTest("node runtime unavailable")
+
+        script = r"""
+const assert = require("assert");
+const fs = require("fs");
+const vm = require("vm");
+
+function makeClassList(node) {
+  const classes = new Set();
+  return {
+    add(...names) { names.forEach((n) => classes.add(n)); },
+    remove(...names) { names.forEach((n) => classes.delete(n)); },
+    toggle(name, force) {
+      if (force === undefined) {
+        if (classes.has(name)) classes.delete(name);
+        else classes.add(name);
+      } else if (force) {
+        classes.add(name);
+      } else {
+        classes.delete(name);
+      }
+    },
+    contains(name) { return classes.has(name); },
+  };
+}
+
+const byId = new Map();
+function makeNode(tag, id = "") {
+  const listeners = {};
+  const node = {
+    tagName: tag.toUpperCase(),
+    id,
+    _className: "",
+    _text: "",
+    value: "",
+    type: "",
+    checked: false,
+    disabled: false,
+    readOnly: false,
+    hidden: false,
+    placeholder: "",
+    dataset: {},
+    style: {},
+    attributes: {},
+    children: [],
+    parentNode: null,
+    classList: null,
+    set className(v) {
+      this._className = String(v || "");
+      this.classList = makeClassList(this);
+      this._className.split(/\s+/).filter(Boolean).forEach((c) => this.classList.add(c));
+    },
+    get className() { return this._className; },
+    append(...kids) {
+      for (const k of kids) {
+        if (typeof k === "string") this.children.push({ tagName: "#TEXT", textContent: k, children: [] });
+        else this.appendChild(k);
+      }
+    },
+    appendChild(k) { k.parentNode = this; this.children.push(k); return k; },
+    addEventListener(evt, fn) {
+      if (!listeners[evt]) listeners[evt] = [];
+      listeners[evt].push(fn);
+    },
+    dispatchEvent(evtObj) {
+      const event = typeof evtObj === "string" ? { type: evtObj } : evtObj;
+      if (!event.target) event.target = this;
+      if (!event.stopPropagation) event.stopPropagation = () => {};
+      if (!event.preventDefault) event.preventDefault = () => {};
+      (listeners[event.type] || []).forEach((fn) => fn(event));
+    },
+    click() { this.dispatchEvent({ type: "click", target: this }); },
+    focus() {},
+    select() {},
+    setAttribute(k, v) { this.attributes[k] = String(v); },
+    getAttribute(k) { return this.attributes[k] ?? null; },
+    removeAttribute(k) { delete this.attributes[k]; },
+    contains(other) { return other === this || this.children.some((c) => c.contains && c.contains(other)); },
+    querySelector(sel) {
+      if (sel.startsWith(".")) {
+        const cls = sel.slice(1);
+        for (const c of this.children) {
+          if (c.classList && c.classList.contains(cls)) return c;
+          const nested = c.querySelector && c.querySelector(sel);
+          if (nested) return nested;
+        }
+      }
+      return null;
+    },
+    querySelectorAll(sel) {
+      const out = [];
+      if (sel.startsWith(".")) {
+        const cls = sel.slice(1);
+        for (const c of this.children) {
+          if (c.classList && c.classList.contains(cls)) out.push(c);
+          if (c.querySelectorAll) out.push(...c.querySelectorAll(sel));
+        }
+      }
+      return out;
+    },
+    set textContent(v) { this._text = String(v ?? ""); this.children = []; },
+    get textContent() {
+      if (this.children.length) return this._text + this.children.map((c) => c.textContent).join(" ");
+      return this._text;
+    },
+    set innerHTML(v) { if (!v) { this.children = []; this._text = ""; } },
+  };
+  node.classList = makeClassList(node);
+  return node;
+}
+function ensureEl(id, tag = "div") {
+  if (!byId.has(id)) byId.set(id, makeNode(tag, id));
+  return byId.get(id);
+}
+
+const generateBtn = ensureEl("generate-btn", "button");
+const genLabel = makeNode("span", "generate-btn-label");
+genLabel.className = "btn-label";
+genLabel.textContent = "Generate Brief";
+byId.set("generate-btn-label", genLabel);
+generateBtn.appendChild(genLabel);
+
+const refreshBtn = ensureEl("refresh-forks-btn", "button");
+const refreshLabel = makeNode("span");
+refreshLabel.className = "btn-label";
+refreshLabel.textContent = "Re-run";
+refreshBtn.appendChild(refreshLabel);
+
+ensureEl("brief-loading-panel").hidden = true;
+ensureEl("forks-loading-skeleton").hidden = true;
+ensureEl("confirm-delete-fork-modal").hidden = true;
+ensureEl("confirm-done-modal").hidden = true;
+ensureEl("pricing-modal").hidden = true;
+ensureEl("profile-modal").hidden = true;
+ensureEl("hourly-rate-input", "input").value = "1000";
+ensureEl("client-message", "textarea").dataset.maxChars = "8000";
+
+const templateChipA = makeNode("button");
+templateChipA.className = "template-chip";
+templateChipA.dataset.templateId = "web_app";
+const templateChipB = makeNode("button");
+templateChipB.className = "template-chip";
+templateChipB.dataset.templateId = "custom_orders";
+
+ensureEl("demo-bootstrap-data", "script").textContent = JSON.stringify({
+  user_email: "studio@example.com",
+  workspace_token: "ws_studio_1",
+  briefs: [],
+  billing: { plan_tier: "studio", plan_name: "Studio", monthly_used: 0, monthly_limit: null, quota_exceeded: false },
+  templates: [
+    { id: "web_app", label: "Web / App Development", domain: "digital_web", default_hourly_rate: 1200, placeholder: "Web...", helper_text: "Web hints" },
+    { id: "custom_orders", label: "Custom Orders / Events", domain: "product_order", default_hourly_rate: 800, placeholder: "Cake...", helper_text: "Order hints" },
+  ],
+});
+
+let extractDeferred = null;
+let forksDeferred = null;
+let extractMode = "success";
+let forksMode = "success";
+
+const sampleExtractPayload = {
+  project_title: "Dental Clinic Site",
+  brief_markdown: "CONFIRMED SCOPE\n- 4-page clinic site",
+  sanitized_text: "Need a 4-page clinic site",
+  extraction: {
+    project_title: "Dental Clinic Site",
+    confirmed: [{ topic: "Pages", summary: "4 pages", quote: "4-page clinic site", quote_verified: true, is_deliverable: true }],
+    unclear: [{ topic: "Booking", summary: "Maybe live booking", question: "Callback or live?", quote: "4-page clinic site", quote_verified: true }],
+    missing: [],
+  },
+  quote_gate: { verified_count: 2, downgraded_count: 0, rejected_count: 0, events: [] },
+  guard: { emails_masked: 0, phones_masked: 0 },
+};
+
+const sampleForksPayload = {
+  domain: "digital_web",
+  hourly_rate: 1200,
+  forks: [{
+    rank: 1,
+    slot: "booking_scheduling",
+    title: "Booking & Scheduling",
+    slot_label: "Booking & Scheduling",
+    included: true,
+    option_a: { option: "request_callback", label: "Callback Form", description: "Callback", hours: 3, cost: 3600 },
+    option_b: { option: "live_calendar", label: "Live Calendar", description: "Calendar", hours: 10, cost: 12000 },
+    hours_swing: 7,
+    cost_swing: 8400,
+  }],
+  unstated_consensus_missing: [],
+  remaining_unresolved_items: [],
+};
+
+function mockFetch(url, opts = {}) {
+  if (url === "/api/extract") {
+    return new Promise((resolve, reject) => {
+      extractDeferred = () => {
+        if (extractMode === "timeout") {
+          reject(new Error("Request timed out"));
+          return;
+        }
+        resolve({ ok: true, status: 200, async json() { return sampleExtractPayload; } });
+      };
+    });
+  }
+  if (url === "/api/forks") {
+    return new Promise((resolve, reject) => {
+      forksDeferred = () => {
+        if (forksMode === "error") {
+          resolve({ ok: false, status: 502, async json() { return { error: "Upstream rate limit" }; } });
+          return;
+        }
+        resolve({ ok: true, status: 200, async json() { return sampleForksPayload; } });
+      };
+    });
+  }
+  if (url === "/api/workspace/briefs") {
+    return Promise.resolve({
+      ok: true,
+      status: 200,
+      async json() {
+        return {
+          brief: { brief_key: "brief-1", status: "draft", fork_analysis: sampleForksPayload },
+          briefs: [{ brief_key: "brief-1", status: "draft", project_title: "Dental Clinic Site", fork_analysis: sampleForksPayload }],
+        };
+      },
+    });
+  }
+  return Promise.resolve({ ok: true, status: 200, async json() { return {}; } });
+}
+
+const storageMap = new Map();
+const ctx = {
+  window: {},
+  document: {
+    body: makeNode("body"),
+    visibilityState: "visible",
+    getElementById(id) { return ensureEl(id); },
+    querySelectorAll(sel) {
+      if (sel === ".template-chip") return [templateChipA, templateChipB];
+      return [];
+    },
+    createElement(tag) { return makeNode(tag); },
+    createTextNode(t) { return { tagName: "#TEXT", textContent: String(t ?? ""), children: [] }; },
+    contains() { return true; },
+    addEventListener() {},
+  },
+  localStorage: {
+    getItem(k) { return storageMap.has(k) ? storageMap.get(k) : null; },
+    setItem(k, v) { storageMap.set(k, String(v)); },
+    removeItem(k) { storageMap.delete(k); },
+  },
+  fetch: mockFetch,
+  setTimeout,
+  clearTimeout,
+  setInterval: () => 1,
+  clearInterval: () => {},
+  requestAnimationFrame: (fn) => fn(),
+  console,
+  URL: { createObjectURL: () => "blob:1", revokeObjectURL: () => {} },
+};
+ctx.window = ctx;
+
+vm.runInNewContext(fs.readFileSync("static/js/fork_previews.js", "utf8"), ctx);
+vm.runInNewContext(fs.readFileSync("static/js/app.js", "utf8"), ctx);
+
+(async () => {
+  ensureEl("client-message").value = "Need a 4-page clinic site in 3 weeks.";
+
+  // 1. Timeout/error during Generate Brief clears loading state cleanly
+  extractMode = "timeout";
+  generateBtn.click();
+  assert.strictEqual(generateBtn.disabled, true);
+  assert.strictEqual(generateBtn.classList.contains("is-loading"), true);
+  assert.strictEqual(genLabel.textContent, "Generating...");
+  assert.strictEqual(ensureEl("brief-loading-panel").hidden, false);
+  assert.strictEqual(ensureEl("brief-loading-panel").getAttribute("aria-busy"), "true");
+  assert.strictEqual(ensureEl("tab-panels").hidden, true);
+  assert.ok(ensureEl("status-banner").textContent.includes("Extracting scope"));
+
+  extractDeferred();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.strictEqual(generateBtn.disabled, false);
+  assert.strictEqual(generateBtn.classList.contains("is-loading"), false);
+  assert.strictEqual(genLabel.textContent, "Generate Brief");
+  assert.strictEqual(ensureEl("brief-loading-panel").hidden, true);
+  assert.strictEqual(ensureEl("brief-loading-panel").getAttribute("aria-busy"), "false");
+  assert.strictEqual(ensureEl("tab-panels").hidden, false);
+  assert.ok(ensureEl("status-banner").textContent.includes("Request timed out"));
+
+  // 2. Successful Generate Brief -> transitions into Forks skeleton loading
+  extractMode = "success";
+  forksMode = "success";
+  generateBtn.click();
+  assert.strictEqual(ensureEl("brief-loading-panel").hidden, false);
+  extractDeferred();
+  await new Promise((r) => setTimeout(r, 20));
+
+  assert.strictEqual(ensureEl("brief-loading-panel").hidden, true);
+  assert.strictEqual(ensureEl("tab-panels").hidden, false);
+  assert.strictEqual(ensureEl("forks-loading-skeleton").hidden, false, "Fork skeleton shows while /api/forks is running");
+  assert.strictEqual(ensureEl("forks-loading-skeleton").getAttribute("aria-busy"), "true");
+  assert.strictEqual(ensureEl("forks-panel-content").hidden, true);
+  assert.strictEqual(refreshBtn.disabled, true);
+  assert.strictEqual(ensureEl("add-fork-btn").disabled, true);
+  assert.strictEqual(refreshBtn.classList.contains("is-loading"), true);
+
+  forksDeferred();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.strictEqual(ensureEl("forks-loading-skeleton").hidden, true);
+  assert.strictEqual(ensureEl("forks-loading-skeleton").getAttribute("aria-busy"), "false");
+  assert.strictEqual(ensureEl("forks-panel-content").hidden, false);
+  assert.strictEqual(refreshBtn.disabled, false);
+  assert.strictEqual(ensureEl("add-fork-btn").disabled, false);
+  assert.strictEqual(refreshBtn.classList.contains("is-loading"), false);
+  assert.strictEqual(ensureEl("forks-list").children.length, 1);
+
+  // 3. Clicking Re-run shows skeleton loader, locks Edit/Add actions, and clears on error cleanly
+  forksMode = "error";
+  refreshBtn.click();
+  assert.strictEqual(ensureEl("forks-loading-skeleton").hidden, false);
+  assert.strictEqual(ensureEl("forks-panel-content").hidden, true);
+  assert.strictEqual(refreshLabel.textContent, "Re-running...");
+  forksDeferred();
+  await new Promise((r) => setTimeout(r, 20));
+
+  assert.strictEqual(ensureEl("forks-loading-skeleton").hidden, true);
+  assert.strictEqual(ensureEl("forks-error-box").hidden, false);
+  assert.ok(ensureEl("forks-error-text").textContent.includes("Upstream rate limit"));
+  assert.ok(ensureEl("status-banner").textContent.includes("Unable to generate scope forks"));
+
+  // 4. Switching Studio Domain Template after extraction re-runs forks with skeleton loader
+  forksMode = "success";
+  templateChipB.click();
+  assert.strictEqual(ensureEl("forks-loading-skeleton").hidden, false);
+  assert.strictEqual(ensureEl("forks-error-box").hidden, true);
+  forksDeferred();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.strictEqual(ensureEl("forks-loading-skeleton").hidden, true);
+  assert.strictEqual(ensureEl("forks-panel-content").hidden, false);
+
+  process.stdout.write("NODE_LOADING_STATES_OK");
+})();
+"""
+        proc = subprocess.run(
+            [node_bin, "-e", script],
+            cwd=str(Path(__file__).resolve().parent.parent),
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(
+            proc.returncode,
+            0,
+            f"Node loading states harness failed:\nSTDOUT: {proc.stdout}\nSTDERR: {proc.stderr}",
+        )
+        self.assertIn("NODE_LOADING_STATES_OK", proc.stdout)
 
 
 if __name__ == "__main__":

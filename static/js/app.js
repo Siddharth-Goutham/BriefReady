@@ -37,6 +37,8 @@
     checklistEmpty: document.getElementById("checklist-empty"),
     copyQuestionsBtn: document.getElementById("copy-questions-btn"),
     forksEmpty: document.getElementById("forks-empty"),
+    forksLoadingSkeleton: document.getElementById("forks-loading-skeleton"),
+    forksLoadingText: document.getElementById("forks-loading-text"),
     forksErrorBox: document.getElementById("forks-error-box"),
     forksErrorText: document.getElementById("forks-error-text"),
     retryForksBtn: document.getElementById("retry-forks-btn"),
@@ -61,8 +63,12 @@
     saveCompanyBtn: document.getElementById("save-company-btn"),
     shareClientLinkBtn: document.getElementById("share-client-link-btn"),
     tabs: Array.from(document.querySelectorAll(".scope-tab")),
+    tabPanelsWrap: document.getElementById("tab-panels"),
     tabPanels: Array.from(document.querySelectorAll(".tab-panel")),
+    briefLoadingPanel: document.getElementById("brief-loading-panel"),
+    briefLoadingText: document.getElementById("brief-loading-text"),
     generateBtn: document.getElementById("generate-btn"),
+    generateBtnLabel: document.getElementById("generate-btn-label"),
     refineBtn: document.getElementById("refine-btn"),
     loadSampleBtn: document.getElementById("load-sample-btn"),
     loadBakerySampleBtn: document.getElementById("load-bakery-sample-btn"),
@@ -83,6 +89,11 @@
     confirmDoneModal: document.getElementById("confirm-done-modal"),
     confirmDoneCancelBtn: document.getElementById("confirm-done-cancel-btn"),
     confirmDoneSubmitBtn: document.getElementById("confirm-done-submit-btn"),
+    confirmDeleteForkModal: document.getElementById("confirm-delete-fork-modal"),
+    confirmDeleteForkTarget: document.getElementById("confirm-delete-fork-target"),
+    confirmDeleteForkMessage: document.getElementById("confirm-delete-fork-message"),
+    confirmDeleteForkCancelBtn: document.getElementById("confirm-delete-fork-cancel-btn"),
+    confirmDeleteForkSubmitBtn: document.getElementById("confirm-delete-fork-submit-btn"),
     pricingBtn: document.getElementById("pricing-btn"),
     drawerQuotaBar: document.getElementById("drawer-quota-bar"),
     drawerQuotaText: document.getElementById("drawer-quota-text"),
@@ -139,6 +150,12 @@
   let drawerOpen = false;
   let drawerCloseTimer = null;
   let confirmDoneOpen = false;
+  let confirmDeleteForkOpen = false;
+  let deleteForkInFlight = false;
+  let pendingDeleteFork = null;
+  let briefLoading = false;
+  let forksLoading = false;
+  let forksRequestSeq = 0;
   let pricingModalOpen = false;
   let profileModalOpen = false;
   let studioBrandOpen = false;
@@ -189,12 +206,13 @@
   }
 
   function applyDomainTemplate(templateId) {
-    if (!isStudioPlan()) {
+    if (!isStudioPlan() || briefLoading) {
       return;
     }
     const tmpl = domainTemplates.find((t) => t.id === templateId);
     if (!tmpl) return;
 
+    const prevTemplateId = selectedTemplateId;
     selectedTemplateId = tmpl.id;
     selectedTemplateDomain = tmpl.domain || "digital_web";
     if (els.hourlyRateInput && tmpl.default_hourly_rate) {
@@ -218,7 +236,12 @@
       els.templateHintBar.append(nameEl, document.createTextNode(suffix));
       els.templateHintBar.hidden = false;
     }
-    if (forkAnalysis) {
+    renderTemplateSelectorUI();
+    saveDraft();
+    setStatus(`Applied ${tmpl.label} template.`, "accent");
+    if (lastExtraction && !isBriefImmutable() && prevTemplateId !== tmpl.id) {
+      runForkAnalysis(lastExtraction);
+    } else if (forkAnalysis) {
       forkAnalysis.domain = selectedTemplateDomain;
       recalculateForkTotals();
       if (canEditForks() && activeBriefKey && !isBriefImmutable()) {
@@ -226,10 +249,8 @@
       } else {
         scheduleServerSync();
       }
+      saveDraft();
     }
-    renderTemplateSelectorUI();
-    saveDraft();
-    setStatus(`Applied ${tmpl.label} template.`, "accent");
   }
 
   function isClientLocked() {
@@ -452,8 +473,89 @@
     if (busy) {
       els.generateBtn.disabled = true;
       els.refineBtn.disabled = true;
+      els.templateChips.forEach((chip) => {
+        chip.disabled = true;
+      });
     } else {
+      els.templateChips.forEach((chip) => {
+        chip.disabled = false;
+      });
       applyWorkspaceLockReadOnlyState();
+    }
+  }
+
+  function setBriefLoading(loading, message = "Extracting scope & grounding quotes...") {
+    briefLoading = Boolean(loading);
+    if (els.generateBtn) {
+      els.generateBtn.classList.toggle("is-loading", briefLoading);
+      els.generateBtn.setAttribute("aria-busy", String(briefLoading));
+    }
+    if (els.generateBtnLabel) {
+      els.generateBtnLabel.textContent = briefLoading ? "Generating..." : "Generate Brief";
+    }
+    if (els.briefLoadingText) {
+      els.briefLoadingText.textContent = message;
+    }
+    if (els.briefLoadingPanel) {
+      els.briefLoadingPanel.hidden = !briefLoading;
+      els.briefLoadingPanel.setAttribute("aria-busy", String(briefLoading));
+    }
+    if (els.tabPanelsWrap) {
+      els.tabPanelsWrap.hidden = briefLoading;
+    }
+    setBusy(briefLoading);
+  }
+
+  function setForksLoading(
+    loading,
+    message = "Comparing Lean, Typical, and Thorough builders for scope forks..."
+  ) {
+    forksLoading = Boolean(loading);
+    if (forksLoading && confirmDeleteForkOpen) {
+      deleteForkInFlight = false;
+      closeConfirmDeleteForkModal({ restoreFocus: false });
+    }
+    if (els.forksLoadingText) {
+      els.forksLoadingText.textContent = message;
+    }
+    if (els.forksLoadingSkeleton) {
+      els.forksLoadingSkeleton.hidden = !forksLoading;
+      els.forksLoadingSkeleton.setAttribute("aria-busy", String(forksLoading));
+    }
+    if (els.refreshForksBtn) {
+      els.refreshForksBtn.classList.toggle("is-loading", forksLoading);
+      els.refreshForksBtn.setAttribute("aria-busy", String(forksLoading));
+      const refreshLabel =
+        typeof els.refreshForksBtn.querySelector === "function"
+          ? els.refreshForksBtn.querySelector(".btn-label")
+          : null;
+      if (refreshLabel) {
+        refreshLabel.textContent = forksLoading ? "Re-running..." : "Re-run";
+      }
+    }
+    if (forksLoading) {
+      els.forksErrorBox.hidden = true;
+      els.forksEmpty.hidden = true;
+      els.forksPanelContent.hidden = true;
+      if (els.refreshForksBtn) els.refreshForksBtn.disabled = true;
+      if (els.addForkBtn) els.addForkBtn.disabled = true;
+      if (els.appendForksBtn) els.appendForksBtn.disabled = true;
+      if (els.retryForksBtn) els.retryForksBtn.disabled = true;
+      if (els.hourlyRateInput) els.hourlyRateInput.readOnly = true;
+      if (els.forksList && typeof els.forksList.querySelectorAll === "function") {
+        els.forksList
+          .querySelectorAll(".btn-edit-fork, .btn-delete-fork")
+          .forEach((btn) => {
+            btn.disabled = true;
+          });
+      }
+    } else {
+      const locked = isBriefImmutable();
+      if (els.refreshForksBtn) els.refreshForksBtn.disabled = locked;
+      if (els.addForkBtn) els.addForkBtn.disabled = locked;
+      if (els.appendForksBtn) els.appendForksBtn.disabled = locked;
+      if (els.retryForksBtn) els.retryForksBtn.disabled = false;
+      if (els.hourlyRateInput) els.hourlyRateInput.readOnly = locked;
     }
   }
 
@@ -929,7 +1031,19 @@
         );
         return null;
       }
+      if (response.status === 409) {
+        setStatus(
+          data.error || "Client choices are already locked — fork edits could not be saved.",
+          "alert"
+        );
+        syncShareStatus();
+        refreshWorkspaceBriefs();
+        return null;
+      }
       if (!response.ok) return null;
+      if (data.brief && data.brief.share_data) {
+        lockedShareData = data.brief.share_data;
+      }
       if (data.brief && Array.isArray(data.briefs)) {
         workspaceBriefs = data.briefs;
         renderManageClients();
@@ -944,6 +1058,243 @@
     }
   }
 
+  function openConfirmDeleteForkModal(fork, triggerEl) {
+    if (!fork || forksLoading || briefLoading) return;
+    if (isBriefImmutable()) {
+      editingForkSlots.clear();
+      if (forkAnalysis) renderForks(forkAnalysis);
+      applyWorkspaceLockReadOnlyState();
+      setStatus(
+        isBriefDone()
+          ? "This brief is marked as Done (read-only) — forks cannot be deleted."
+          : "Client choices are already locked — forks cannot be deleted.",
+        "alert"
+      );
+      return;
+    }
+    if (!canEditForks()) {
+      const msg = "Upgrade to Pro (₹199/mo) to edit or delete scope forks.";
+      setStatus(msg, "alert");
+      openPricingModal(msg);
+      return;
+    }
+    if (!els.confirmDeleteForkModal) return;
+
+    const forkTitle = (fork.title || fork.slot_label || "Scope Fork").trim();
+    const optALabel = (fork.option_a && fork.option_a.label) || "Option A";
+    const optBLabel = (fork.option_b && fork.option_b.label) || "Option B";
+    pendingDeleteFork = {
+      slot: fork.slot,
+      title: forkTitle,
+      optionALabel: optALabel,
+      optionBLabel: optBLabel,
+      triggerEl: triggerEl || null,
+    };
+
+    if (els.confirmDeleteForkTarget) {
+      els.confirmDeleteForkTarget.innerHTML = "";
+      const titleLine = document.createElement("strong");
+      titleLine.textContent = forkTitle;
+      const optionsLine = document.createElement("span");
+      optionsLine.className = "confirm-modal-target-sub";
+      optionsLine.textContent = `Option A: ${optALabel}  ·  Option B: ${optBLabel}`;
+      els.confirmDeleteForkTarget.append(titleLine, optionsLine);
+    }
+
+    if (els.confirmDeleteForkMessage) {
+      els.confirmDeleteForkMessage.textContent = shareSlug
+        ? "Deleting this fork removes it from your workspace and updates the shared client link immediately."
+        : "Deleting this fork removes it from your workspace and updates the shared client link if already sent.";
+    }
+
+    deleteForkInFlight = false;
+    if (els.confirmDeleteForkCancelBtn) {
+      els.confirmDeleteForkCancelBtn.disabled = false;
+    }
+    if (els.confirmDeleteForkSubmitBtn) {
+      els.confirmDeleteForkSubmitBtn.disabled = false;
+      els.confirmDeleteForkSubmitBtn.textContent = "Delete Fork";
+    }
+
+    confirmDeleteForkOpen = true;
+    els.confirmDeleteForkModal.hidden = false;
+    if (els.confirmDeleteForkCancelBtn) {
+      els.confirmDeleteForkCancelBtn.focus();
+    } else if (els.confirmDeleteForkSubmitBtn) {
+      els.confirmDeleteForkSubmitBtn.focus();
+    }
+  }
+
+  function closeConfirmDeleteForkModal(options = { restoreFocus: true }) {
+    if (deleteForkInFlight) return;
+    if (!els.confirmDeleteForkModal) return;
+    const triggerEl = pendingDeleteFork ? pendingDeleteFork.triggerEl : null;
+    confirmDeleteForkOpen = false;
+    els.confirmDeleteForkModal.hidden = true;
+    pendingDeleteFork = null;
+    if (options && options.restoreFocus !== false) {
+      if (triggerEl && document.contains(triggerEl)) {
+        triggerEl.focus();
+      } else if (els.addForkBtn && !els.addForkBtn.disabled) {
+        els.addForkBtn.focus();
+      }
+    }
+  }
+
+  async function confirmDeleteFork() {
+    if (!pendingDeleteFork || deleteForkInFlight) return;
+    if (isBriefImmutable()) {
+      deleteForkInFlight = false;
+      closeConfirmDeleteForkModal({ restoreFocus: false });
+      editingForkSlots.clear();
+      if (forkAnalysis) renderForks(forkAnalysis);
+      applyWorkspaceLockReadOnlyState();
+      setStatus(
+        isBriefDone()
+          ? "This brief is marked as Done (read-only) — forks cannot be deleted."
+          : "Client choices are already locked — forks cannot be deleted.",
+        "alert"
+      );
+      return;
+    }
+    if (!forkAnalysis || !Array.isArray(forkAnalysis.forks)) {
+      closeConfirmDeleteForkModal({ restoreFocus: false });
+      return;
+    }
+
+    const targetSlot = pendingDeleteFork.slot;
+    const deletedTitle = pendingDeleteFork.title;
+    const targetIndex = forkAnalysis.forks.findIndex((item) => item && item.slot === targetSlot);
+    if (targetIndex === -1) {
+      closeConfirmDeleteForkModal({ restoreFocus: false });
+      return;
+    }
+
+    if (forksPersistTimer) {
+      clearTimeout(forksPersistTimer);
+      forksPersistTimer = null;
+    }
+    if (persistTimer) {
+      clearTimeout(persistTimer);
+      persistTimer = null;
+    }
+
+    const nextForks = forkAnalysis.forks
+      .filter((_, idx) => idx !== targetIndex)
+      .map((item, idx) => ({ ...item, rank: idx + 1 }));
+
+    deleteForkInFlight = true;
+    if (els.confirmDeleteForkSubmitBtn) {
+      els.confirmDeleteForkSubmitBtn.disabled = true;
+      els.confirmDeleteForkSubmitBtn.textContent = "Deleting...";
+    }
+    if (els.confirmDeleteForkCancelBtn) {
+      els.confirmDeleteForkCancelBtn.disabled = true;
+    }
+
+    try {
+      if (activeBriefKey) {
+        const response = await fetch(
+          `/api/briefs/${encodeURIComponent(activeBriefKey)}/forks`,
+          {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              forks: nextForks,
+              hourly_rate: getHourlyRate(),
+              domain: forkAnalysis.domain || selectedTemplateDomain || "digital_web",
+            }),
+          }
+        );
+        const data = await response.json().catch(() => ({}));
+
+        if (response.status === 403) {
+          if (data.billing) {
+            billingStatus = data.billing;
+            renderBillingUI();
+          }
+          deleteForkInFlight = false;
+          closeConfirmDeleteForkModal({ restoreFocus: true });
+          const msg = data.error || "Upgrade to Pro (₹199/mo) to delete scope forks.";
+          setStatus(msg, "alert");
+          openPricingModal(msg);
+          return;
+        }
+        if (response.status === 409) {
+          deleteForkInFlight = false;
+          closeConfirmDeleteForkModal({ restoreFocus: false });
+          editingForkSlots.clear();
+          await syncShareStatus();
+          await refreshWorkspaceBriefs();
+          setStatus(
+            data.error || "Client choices are already locked — forks cannot be deleted.",
+            "alert"
+          );
+          return;
+        }
+        if (!response.ok) {
+          throw new Error(data.error || `Delete failed (${response.status})`);
+        }
+
+        if (data.brief && data.brief.fork_analysis) {
+          forkAnalysis = data.brief.fork_analysis;
+        } else {
+          forkAnalysis.forks = nextForks;
+        }
+        if (data.brief && data.brief.share_data) {
+          lockedShareData = data.brief.share_data;
+        }
+        if (Array.isArray(data.briefs)) {
+          workspaceBriefs = data.briefs;
+          renderManageClients();
+        }
+        if (data.billing) {
+          billingStatus = data.billing;
+          renderBillingUI();
+        }
+      } else {
+        forkAnalysis.forks = nextForks;
+      }
+
+      editingForkSlots.delete(targetSlot);
+      delete previewSides[targetSlot];
+      renderForks(forkAnalysis);
+      updateShareButtonState();
+      saveDraft();
+      if (!activeBriefKey) {
+        await persistCurrentBriefToServer();
+      }
+
+      deleteForkInFlight = false;
+      closeConfirmDeleteForkModal({ restoreFocus: false });
+      const firstEditBtn = els.forksList && els.forksList.querySelector(".btn-edit-fork");
+      if (firstEditBtn) {
+        firstEditBtn.focus();
+      } else if (els.addForkBtn && !els.addForkBtn.disabled) {
+        els.addForkBtn.focus();
+      }
+      setStatus(
+        shareSlug
+          ? `Deleted "${deletedTitle}" and synced the shared client link.`
+          : `Deleted "${deletedTitle}".`,
+        "accent"
+      );
+    } catch (err) {
+      deleteForkInFlight = false;
+      closeConfirmDeleteForkModal({ restoreFocus: true });
+      setStatus(`Unable to delete fork: ${err.message}`, "alert");
+    } finally {
+      deleteForkInFlight = false;
+      if (els.confirmDeleteForkCancelBtn) {
+        els.confirmDeleteForkCancelBtn.disabled = false;
+      }
+      if (els.confirmDeleteForkSubmitBtn) {
+        els.confirmDeleteForkSubmitBtn.disabled = false;
+        els.confirmDeleteForkSubmitBtn.textContent = "Delete Fork";
+      }
+    }
+  }
+
   function scheduleForksServerSync() {
     if (isBriefImmutable() || !canEditForks()) return;
     if (forksPersistTimer) clearTimeout(forksPersistTimer);
@@ -954,7 +1305,7 @@
   }
 
   function handleAddFork() {
-    if (isBriefImmutable()) return;
+    if (isBriefImmutable() || forksLoading || briefLoading) return;
     if (!canEditForks()) {
       const msg = "Upgrade to Pro (₹199/mo) to add or edit custom forks inline.";
       setStatus(msg, "alert");
@@ -1148,14 +1499,7 @@
             deleteBtn.textContent = "Delete";
             deleteBtn.addEventListener("click", (e) => {
               e.stopPropagation();
-              editingForkSlots.delete(fork.slot);
-              forkAnalysis.forks.splice(forkIndex, 1);
-              forkAnalysis.forks.forEach((item, idx) => {
-                item.rank = idx + 1;
-              });
-              renderForks(forkAnalysis);
-              saveDraft();
-              persistForksToServer();
+              openConfirmDeleteForkModal(fork, deleteBtn);
             });
             controls.appendChild(deleteBtn);
 
@@ -1411,10 +1755,13 @@
   async function runForkAnalysis(extractionPayload, options = {}) {
     if (!extractionPayload || !extractionPayload.extraction) return;
     const bypassCache = Boolean(options && options.bypassCache);
-    els.forksErrorBox.hidden = true;
-    els.forksEmpty.hidden = false;
-    els.forksEmpty.textContent = "Comparing Lean, Typical, and Thorough builders for scope forks...";
-    els.forksPanelContent.hidden = true;
+    const requestId = ++forksRequestSeq;
+    setForksLoading(
+      true,
+      bypassCache
+        ? "Re-running Lean, Typical, and Thorough scope builders..."
+        : "Comparing Lean, Typical, and Thorough builders for scope forks..."
+    );
 
     try {
       const response = await fetch("/api/forks", {
@@ -1431,21 +1778,31 @@
         }),
       });
       const data = await response.json();
+      if (requestId !== forksRequestSeq) return;
       if (!response.ok) {
         throw new Error(data.error || `Request failed (${response.status})`);
       }
+      setForksLoading(false);
       renderForks(data);
       saveDraft();
       await persistCurrentBriefToServer();
+      if (bypassCache) {
+        setStatus("Scope forks updated.", "accent");
+      }
     } catch (err) {
+      if (requestId !== forksRequestSeq) return;
+      const friendlyMsg = formatForkErrorMessage(err.message);
+      setForksLoading(false);
       els.forksEmpty.hidden = true;
-      els.forksErrorText.textContent = formatForkErrorMessage(err.message);
+      els.forksErrorText.textContent = friendlyMsg;
       els.forksErrorBox.hidden = false;
       els.forksPanelContent.hidden = true;
+      setStatus(`Unable to generate scope forks: ${friendlyMsg}`, "alert");
     }
   }
 
   async function handleGenerate() {
+    if (briefLoading) return;
     const message = els.clientMessage.value.trim();
     if (!message) {
       setStatus("Paste a client project message first.", "alert");
@@ -1468,8 +1825,8 @@
       return;
     }
 
-    setBusy(true);
-    setStatus("Preparing your brief...", "accent");
+    setBriefLoading(true, "Extracting scope & grounding quotes...");
+    setStatus("Extracting scope & grounding quotes...", "accent");
 
     try {
       const response = await fetch("/api/extract", {
@@ -1506,6 +1863,7 @@
       Object.keys(previewSides).forEach((key) => {
         delete previewSides[key];
       });
+      setBriefLoading(false);
       applyWorkspaceLockReadOnlyState();
       updateShareButtonState();
       els.briefTitle.value = data.project_title || "Client Project Brief";
@@ -1526,7 +1884,9 @@
     } catch (err) {
       setStatus(`Unable to extract brief: ${err.message}`, "alert");
     } finally {
-      setBusy(false);
+      if (briefLoading) {
+        setBriefLoading(false);
+      }
     }
   }
 
@@ -1608,6 +1968,10 @@
       lockedShareData = data;
       if (data.locked_at) {
         stopShareLockPolling();
+        if (confirmDeleteForkOpen) {
+          deleteForkInFlight = false;
+          closeConfirmDeleteForkModal({ restoreFocus: false });
+        }
       }
       if (changed) {
         if (lastExtraction) {
@@ -1908,6 +2272,12 @@
       delete previewSides[key];
     });
     editingForkSlots.clear();
+    forksRequestSeq += 1;
+    setForksLoading(false);
+    if (confirmDeleteForkOpen) {
+      deleteForkInFlight = false;
+      closeConfirmDeleteForkModal({ restoreFocus: false });
+    }
     renderExtraction(null);
     renderForks(null);
     renderTemplateSelectorUI();
@@ -2083,6 +2453,12 @@
       delete previewSides[key];
     });
     editingForkSlots.clear();
+    forksRequestSeq += 1;
+    setForksLoading(false);
+    if (confirmDeleteForkOpen) {
+      deleteForkInFlight = false;
+      closeConfirmDeleteForkModal({ restoreFocus: false });
+    }
 
     activeBriefKey = brief.brief_key;
     activeBriefStatus = brief.status || "draft";
@@ -2929,6 +3305,10 @@
         if (matched.share_data) {
           lockedShareData = matched.share_data;
         }
+        if (matched.fork_analysis) {
+          forkAnalysis = matched.fork_analysis;
+          saveDraft();
+        }
         if (lastExtraction) renderExtraction(lastExtraction);
         if (forkAnalysis) renderForks(forkAnalysis);
         applyWorkspaceLockReadOnlyState();
@@ -3101,6 +3481,21 @@
       }
     });
   }
+  if (els.confirmDeleteForkCancelBtn) {
+    els.confirmDeleteForkCancelBtn.addEventListener("click", () =>
+      closeConfirmDeleteForkModal({ restoreFocus: true })
+    );
+  }
+  if (els.confirmDeleteForkSubmitBtn) {
+    els.confirmDeleteForkSubmitBtn.addEventListener("click", confirmDeleteFork);
+  }
+  if (els.confirmDeleteForkModal) {
+    els.confirmDeleteForkModal.addEventListener("click", (event) => {
+      if (event.target === els.confirmDeleteForkModal) {
+        closeConfirmDeleteForkModal({ restoreFocus: true });
+      }
+    });
+  }
   if (els.profileBtn) {
     els.profileBtn.addEventListener("click", openProfileModal);
   }
@@ -3122,7 +3517,9 @@
   }
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
-      if (profileModalOpen) {
+      if (confirmDeleteForkOpen) {
+        closeConfirmDeleteForkModal({ restoreFocus: true });
+      } else if (profileModalOpen) {
         closeProfileModal();
       } else if (studioBrandOpen) {
         closeStudioBrandPopover();

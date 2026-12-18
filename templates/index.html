@@ -162,7 +162,10 @@
         </div>
 
         <div class="action-row">
-          <button type="button" id="generate-btn" class="btn btn-primary">Generate Brief</button>
+          <button type="button" id="generate-btn" class="btn btn-primary">
+            <span class="btn-spinner" aria-hidden="true"></span>
+            <span id="generate-btn-label" class="btn-label">Generate Brief</span>
+          </button>
         </div>
       </section>
 
@@ -229,7 +232,46 @@
         </button>
       </div>
 
-      <div class="tab-panels">
+      <div
+        id="brief-loading-panel"
+        class="brief-loading-panel"
+        role="status"
+        aria-live="polite"
+        aria-busy="false"
+        hidden
+      >
+        <div class="scope-loading-header">
+          <span class="btn-spinner is-teal" aria-hidden="true"></span>
+          <span id="brief-loading-text" class="scope-loading-status">
+            Extracting scope &amp; grounding quotes...
+          </span>
+        </div>
+        <div class="scope-loading-cards" aria-hidden="true">
+          <div class="skeleton-card">
+            <div class="skeleton-row-head">
+              <span class="skeleton-shimmer skeleton-line is-md"></span>
+              <span class="skeleton-shimmer skeleton-pill"></span>
+            </div>
+            <span class="skeleton-shimmer skeleton-line is-lg"></span>
+            <span class="skeleton-shimmer skeleton-line is-sm"></span>
+          </div>
+          <div class="skeleton-card">
+            <div class="skeleton-row-head">
+              <span class="skeleton-shimmer skeleton-line is-sm"></span>
+              <span class="skeleton-shimmer skeleton-pill"></span>
+            </div>
+            <span class="skeleton-shimmer skeleton-line is-lg"></span>
+            <span class="skeleton-shimmer skeleton-line is-md"></span>
+          </div>
+          <div class="skeleton-card">
+            <span class="skeleton-shimmer skeleton-line is-md"></span>
+            <span class="skeleton-shimmer skeleton-line is-full"></span>
+            <span class="skeleton-shimmer skeleton-line is-lg"></span>
+          </div>
+        </div>
+      </div>
+
+      <div id="tab-panels" class="tab-panels">
         <section class="tab-panel" data-panel="overview" role="tabpanel" hidden>
           <div id="source-highlight-box" class="source-highlight-box">
             <div class="source-highlight-head">
@@ -285,6 +327,53 @@
             Generate a brief to compare Lean, Typical, and Thorough builders and rank top scope forks.
           </div>
 
+          <div id="forks-loading-skeleton" class="forks-loading-skeleton" role="status" aria-live="polite" aria-busy="false" hidden>
+            <div class="scope-loading-header">
+              <span class="btn-spinner is-teal" aria-hidden="true"></span>
+              <span id="forks-loading-text" class="scope-loading-status">
+                Comparing Lean, Typical, and Thorough builders for scope forks...
+              </span>
+            </div>
+            <div class="forks-skeleton-list" aria-hidden="true">
+              <div class="fork-skeleton-card">
+                <div class="fork-skeleton-head">
+                  <span class="skeleton-shimmer skeleton-line is-md"></span>
+                  <span class="skeleton-shimmer skeleton-pill"></span>
+                </div>
+                <div class="fork-skeleton-grid">
+                  <div class="fork-skeleton-option">
+                    <span class="skeleton-shimmer skeleton-line is-sm"></span>
+                    <span class="skeleton-shimmer skeleton-line is-lg"></span>
+                    <span class="skeleton-shimmer skeleton-pill is-price"></span>
+                  </div>
+                  <div class="fork-skeleton-option">
+                    <span class="skeleton-shimmer skeleton-line is-sm"></span>
+                    <span class="skeleton-shimmer skeleton-line is-lg"></span>
+                    <span class="skeleton-shimmer skeleton-pill is-price"></span>
+                  </div>
+                </div>
+              </div>
+              <div class="fork-skeleton-card">
+                <div class="fork-skeleton-head">
+                  <span class="skeleton-shimmer skeleton-line is-md"></span>
+                  <span class="skeleton-shimmer skeleton-pill"></span>
+                </div>
+                <div class="fork-skeleton-grid">
+                  <div class="fork-skeleton-option">
+                    <span class="skeleton-shimmer skeleton-line is-sm"></span>
+                    <span class="skeleton-shimmer skeleton-line is-lg"></span>
+                    <span class="skeleton-shimmer skeleton-pill is-price"></span>
+                  </div>
+                  <div class="fork-skeleton-option">
+                    <span class="skeleton-shimmer skeleton-line is-sm"></span>
+                    <span class="skeleton-shimmer skeleton-line is-lg"></span>
+                    <span class="skeleton-shimmer skeleton-pill is-price"></span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
           <div id="forks-error-box" class="forks-error-box" hidden>
             <span id="forks-error-text" class="forks-error-text"></span>
             <button type="button" id="retry-forks-btn" class="btn btn-secondary btn-compact">
@@ -310,7 +399,8 @@
                   + Add Fork
                 </button>
                 <button type="button" id="refresh-forks-btn" class="btn btn-subtle btn-compact">
-                  Re-run
+                  <span class="btn-spinner is-teal" aria-hidden="true"></span>
+                  <span class="btn-label">Re-run</span>
                 </button>
                 <button type="button" id="append-forks-btn" class="btn btn-secondary btn-compact">
                   Add to Draft
@@ -427,6 +517,32 @@
   </div>
 
   <div
+    id="confirm-delete-fork-modal"
+    class="confirm-modal-backdrop"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="confirm-delete-fork-title"
+    hidden
+  >
+    <div class="confirm-modal">
+      <span class="step-tag">Confirm Deletion</span>
+      <h3 id="confirm-delete-fork-title" class="confirm-modal-title">Delete Scope Fork?</h3>
+      <p id="confirm-delete-fork-target" class="confirm-modal-target"></p>
+      <p id="confirm-delete-fork-message" class="confirm-modal-message">
+        Deleting this fork removes it from your workspace and updates the shared client link if already sent.
+      </p>
+      <div class="confirm-modal-actions">
+        <button type="button" id="confirm-delete-fork-cancel-btn" class="btn btn-subtle btn-compact">
+          Cancel
+        </button>
+        <button type="button" id="confirm-delete-fork-submit-btn" class="btn btn-danger btn-compact">
+          Delete Fork
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <div
     id="pricing-modal"
     class="confirm-modal-backdrop"
     role="dialog"
@@ -466,7 +582,7 @@
             <li>Up to 3 briefs/month</li>
             <li>PII masking &amp; Quote Gate</li>
             <li>Parallel A/B forks</li>
-            <li>/share/&lt;slug&gt; lock link</li>
+            <li>Client share &amp; lock link</li>
           </ul>
           <button type="button" class="btn btn-subtle btn-compact pricing-tier-btn" data-upgrade-tier="starter" disabled>
             Current Plan
