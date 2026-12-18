@@ -88,6 +88,9 @@
         <span>Workspace</span>
         <span id="workspace-count-badge" class="drawer-count-badge">{{ demo_bootstrap.briefs | length }}</span>
       </button>
+      <button type="button" id="profile-btn" class="btn btn-secondary btn-compact">
+        Profile
+      </button>
       <button type="button" id="sign-out-btn" class="btn btn-subtle btn-compact">
         Sign Out
       </button>
@@ -527,6 +530,117 @@
             Confirm Test Upgrade
           </button>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <div
+    id="profile-modal"
+    class="confirm-modal-backdrop"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="profile-modal-title"
+    hidden
+  >
+    <div class="profile-modal">
+      <div class="pricing-modal-head">
+        <div>
+          <span class="step-tag">Account</span>
+          <h3 id="profile-modal-title" class="confirm-modal-title">Profile Settings</h3>
+        </div>
+        <button
+          type="button"
+          id="profile-close-btn"
+          class="btn btn-subtle btn-compact drawer-close-btn"
+          aria-label="Close profile modal"
+        >
+          ✕
+        </button>
+      </div>
+
+      <div class="profile-summary-row">
+        <div class="profile-email-group">
+          <span class="field-label">Account Email</span>
+          <div id="profile-email-value" class="profile-email-value"></div>
+        </div>
+        <span id="profile-plan-badge" class="summary-pill is-blue">Starter</span>
+      </div>
+
+      <div id="profile-feedback-banner" class="status-banner" role="status" hidden></div>
+
+      <form id="profile-details-form" class="profile-section" novalidate>
+        <label class="field-group" for="profile-display-name-input">
+          <span class="field-label">Display Name</span>
+          <input
+            type="text"
+            id="profile-display-name-input"
+            class="input"
+            maxlength="80"
+            placeholder="Your name (optional)"
+          />
+        </label>
+
+        <label class="field-group" id="profile-company-group" for="profile-company-input" hidden>
+          <span class="field-label">Studio / Agency Name</span>
+          <input
+            type="text"
+            id="profile-company-input"
+            class="input"
+            maxlength="100"
+            placeholder="e.g., PixelCraft Studio"
+          />
+        </label>
+
+        <div class="profile-actions-row">
+          <button type="submit" id="save-profile-btn" class="btn btn-primary btn-compact">
+            Save Profile
+          </button>
+        </div>
+      </form>
+
+      <div id="profile-password-section" class="profile-password-section">
+        <h4 class="profile-section-title">Change Password</h4>
+        <div id="profile-demo-pw-note" class="profile-demo-note" hidden>
+          Password changes are disabled for the shared demo account.
+        </div>
+
+        <form id="profile-password-form" class="profile-section" novalidate hidden>
+          <label class="field-group" for="profile-current-password">
+            <span class="field-label">Current Password</span>
+            <input
+              type="password"
+              id="profile-current-password"
+              class="input"
+              autocomplete="current-password"
+              placeholder="Enter current password"
+            />
+          </label>
+          <label class="field-group" for="profile-new-password">
+            <span class="field-label">New Password</span>
+            <input
+              type="password"
+              id="profile-new-password"
+              class="input"
+              autocomplete="new-password"
+              placeholder="At least 6 characters"
+            />
+          </label>
+          <label class="field-group" for="profile-confirm-password">
+            <span class="field-label">Confirm New Password</span>
+            <input
+              type="password"
+              id="profile-confirm-password"
+              class="input"
+              autocomplete="new-password"
+              placeholder="Re-enter new password"
+            />
+          </label>
+          <div class="profile-actions-row">
+            <button type="submit" id="change-password-btn" class="btn btn-secondary btn-compact">
+              Update Password
+            </button>
+          </div>
+        </form>
       </div>
     </div>
   </div>

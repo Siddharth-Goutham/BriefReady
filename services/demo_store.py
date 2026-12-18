@@ -9,8 +9,12 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Callable
 
+from werkzeug.security import check_password_hash, generate_password_hash
+
 from services.db_adapter import DatabaseBackend
 from services.share_store import IST_TZ, ShareStore, _utc_and_ist_timestamp
+
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 DEMO_WORKSPACE_TOKEN = "demo-workspace-briefready"
 DEMO_ACCOUNT = {
@@ -867,12 +871,23 @@ class DemoStore:
                     workspace_token TEXT PRIMARY KEY,
                     email TEXT NOT NULL,
                     plan_tier TEXT NOT NULL DEFAULT 'starter',
+                    display_name TEXT,
                     company_name TEXT,
                     razorpay_order_id TEXT,
                     razorpay_payment_id TEXT,
                     upgraded_at TEXT,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
+                )
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS auth_users (
+                    email TEXT PRIMARY KEY,
+                    password_hash TEXT NOT NULL,
+                    workspace_token TEXT NOT NULL UNIQUE,
+                    created_at TEXT NOT NULL
                 )
                 """
             )
@@ -885,6 +900,9 @@ class DemoStore:
                 )
                 conn.execute(
                     "ALTER TABLE workspace_accounts ADD COLUMN IF NOT EXISTS company_name TEXT"
+                )
+                conn.execute(
+                    "ALTER TABLE workspace_accounts ADD COLUMN IF NOT EXISTS display_name TEXT"
                 )
             else:
                 cols = {
@@ -907,6 +925,10 @@ class DemoStore:
                     conn.execute(
                         "ALTER TABLE workspace_accounts ADD COLUMN company_name TEXT"
                     )
+                if "display_name" not in acc_cols:
+                    conn.execute(
+                        "ALTER TABLE workspace_accounts ADD COLUMN display_name TEXT"
+                    )
             conn.execute(
                 "UPDATE workspace_briefs SET created_ym = ? WHERE created_ym IS NULL",
                 (current_ym,),
@@ -928,6 +950,251 @@ class DemoStore:
                 (workspace_token, email or DEMO_ACCOUNT["email"], now, now),
             )
         return self.get_billing_status(workspace_token)
+
+    def workspace_exists(self, workspace_token: str) -> bool:
+        """Return True if workspace_token belongs to demo or a registered account."""
+        if not workspace_token:
+            return False
+        if workspace_token == DEMO_WORKSPACE_TOKEN:
+            return True
+        with self._connect() as conn:
+            acc = conn.execute(
+                "SELECT 1 FROM workspace_accounts WHERE workspace_token = ?",
+                (workspace_token,),
+            ).fetchone()
+            if acc is not None:
+                return True
+            user = conn.execute(
+                "SELECT 1 FROM auth_users WHERE workspace_token = ?",
+                (workspace_token,),
+            ).fetchone()
+        return user is not None
+
+    def register_user(
+        self,
+        email: str,
+        password: str,
+        *,
+        razorpay_configured: bool = False,
+    ) -> dict[str, Any]:
+        """Register a new user account with a hashed password and isolated Starter workspace."""
+        clean_email = (email or "").strip().lower()
+        if not clean_email or not _EMAIL_RE.match(clean_email):
+            raise ValueError("Please enter a valid email address.")
+        raw_password = str(password or "")
+        if len(raw_password) < 6:
+            raise ValueError("Password must be at least 6 characters.")
+        if clean_email == DEMO_ACCOUNT["email"].lower():
+            raise FileExistsError(
+                "An account with this email already exists. Please sign in instead."
+            )
+
+        now = _utc_and_ist_timestamp()
+        workspace_token = f"ws_{secrets.token_hex(12)}"
+        password_hash = generate_password_hash(raw_password)
+
+        with self._connect() as conn:
+            existing = conn.execute(
+                "SELECT 1 FROM auth_users WHERE email = ?",
+                (clean_email,),
+            ).fetchone()
+            if existing is not None:
+                raise FileExistsError(
+                    "An account with this email already exists. Please sign in instead."
+                )
+
+            conn.execute(
+                """
+                INSERT INTO auth_users (
+                    email, password_hash, workspace_token, created_at
+                ) VALUES (?, ?, ?, ?)
+                """,
+                (clean_email, password_hash, workspace_token, now),
+            )
+            conn.execute(
+                """
+                INSERT INTO workspace_accounts (
+                    workspace_token, email, plan_tier, company_name, created_at, updated_at
+                ) VALUES (?, ?, 'starter', NULL, ?, ?)
+                ON CONFLICT(workspace_token) DO NOTHING
+                """,
+                (workspace_token, clean_email, now, now),
+            )
+
+        billing = self.get_billing_status(
+            workspace_token, razorpay_configured=razorpay_configured
+        )
+        return {
+            "email": clean_email,
+            "workspace_token": workspace_token,
+            "billing": billing,
+        }
+
+    def authenticate_user(self, email: str, password: str) -> dict[str, str] | None:
+        """Verify demo or registered credentials and return user identity + workspace token."""
+        clean_email = (email or "").strip().lower()
+        raw_password = str(password or "")
+        if not clean_email or not raw_password:
+            return None
+
+        if clean_email == DEMO_ACCOUNT["email"].lower():
+            if raw_password != DEMO_ACCOUNT["password"]:
+                return None
+            self.ensure_workspace_account(DEMO_WORKSPACE_TOKEN, DEMO_ACCOUNT["email"])
+            return {
+                "email": DEMO_ACCOUNT["email"],
+                "workspace_token": DEMO_WORKSPACE_TOKEN,
+            }
+
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT email, password_hash, workspace_token FROM auth_users WHERE email = ?",
+                (clean_email,),
+            ).fetchone()
+        if row is None or not check_password_hash(row["password_hash"], raw_password):
+            return None
+
+        self.ensure_workspace_account(row["workspace_token"], row["email"])
+        return {
+            "email": row["email"],
+            "workspace_token": row["workspace_token"],
+        }
+
+    def get_profile(
+        self,
+        workspace_token: str,
+        *,
+        email: str = "",
+        razorpay_configured: bool = False,
+    ) -> dict[str, Any]:
+        """Return profile details for the authenticated workspace."""
+        self.ensure_workspace_account(workspace_token, email or DEMO_ACCOUNT["email"])
+        with self._connect() as conn:
+            acc = conn.execute(
+                "SELECT * FROM workspace_accounts WHERE workspace_token = ?",
+                (workspace_token,),
+            ).fetchone()
+        billing = self.get_billing_status(
+            workspace_token, razorpay_configured=razorpay_configured
+        )
+        resolved_email = (
+            (acc["email"] if acc and "email" in acc.keys() else None)
+            or email
+            or DEMO_ACCOUNT["email"]
+        )
+        display_name = (
+            (acc["display_name"] if acc and "display_name" in acc.keys() else "") or ""
+        ).strip()
+        is_demo = (
+            workspace_token == DEMO_WORKSPACE_TOKEN
+            or resolved_email.lower() == DEMO_ACCOUNT["email"].lower()
+        )
+        return {
+            "email": resolved_email,
+            "display_name": display_name,
+            "plan_tier": billing["plan_tier"],
+            "plan_name": billing["plan_name"],
+            "company_name": billing["company_name"],
+            "is_demo": is_demo,
+        }
+
+    def update_profile(
+        self,
+        workspace_token: str,
+        *,
+        display_name: str | None = None,
+        company_name: str | None = None,
+        email: str = "",
+        razorpay_configured: bool = False,
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        """Update workspace display_name and optional Studio company_name."""
+        self.ensure_workspace_account(workspace_token, email or DEMO_ACCOUNT["email"])
+        billing = self.get_billing_status(
+            workspace_token, razorpay_configured=razorpay_configured
+        )
+        if company_name is not None and billing["plan_tier"] != "studio":
+            raise PermissionError(
+                "Upgrade to Studio (₹499/mo) to set custom studio branding."
+            )
+
+        now = _utc_and_ist_timestamp()
+        with self._connect() as conn:
+            if display_name is not None:
+                clean_display = " ".join((display_name or "").strip().split())[:80]
+                conn.execute(
+                    """
+                    UPDATE workspace_accounts
+                    SET display_name = ?, updated_at = ?
+                    WHERE workspace_token = ?
+                    """,
+                    (clean_display or None, now, workspace_token),
+                )
+            if company_name is not None:
+                clean_company = " ".join((company_name or "").strip().split())[:100]
+                conn.execute(
+                    """
+                    UPDATE workspace_accounts
+                    SET company_name = ?, updated_at = ?
+                    WHERE workspace_token = ?
+                    """,
+                    (clean_company or None, now, workspace_token),
+                )
+
+        updated_profile = self.get_profile(
+            workspace_token,
+            email=email,
+            razorpay_configured=razorpay_configured,
+        )
+        updated_billing = self.get_billing_status(
+            workspace_token, razorpay_configured=razorpay_configured
+        )
+        return updated_profile, updated_billing
+
+    def change_password(
+        self,
+        workspace_token: str,
+        *,
+        email: str = "",
+        current_password: str,
+        new_password: str,
+        confirm_password: str,
+    ) -> None:
+        """Change password for a registered non-demo account."""
+        clean_email = (email or "").strip().lower()
+        if (
+            workspace_token == DEMO_WORKSPACE_TOKEN
+            or clean_email == DEMO_ACCOUNT["email"].lower()
+        ):
+            raise PermissionError(
+                "Password changes are disabled for the shared demo account."
+            )
+
+        raw_current = str(current_password or "")
+        raw_new = str(new_password or "")
+        raw_confirm = str(confirm_password or "")
+        if not raw_current:
+            raise ValueError("Please enter your current password.")
+        if len(raw_new) < 6:
+            raise ValueError("New password must be at least 6 characters.")
+        if raw_new != raw_confirm:
+            raise ValueError("New password and confirmation do not match.")
+
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT email, password_hash FROM auth_users WHERE workspace_token = ?",
+                (workspace_token,),
+            ).fetchone()
+            if row is None or not check_password_hash(row["password_hash"], raw_current):
+                raise ValueError("Current password is incorrect.")
+            new_hash = generate_password_hash(raw_new)
+            conn.execute(
+                """
+                UPDATE auth_users
+                SET password_hash = ?
+                WHERE workspace_token = ?
+                """,
+                (new_hash, workspace_token),
+            )
 
     def count_monthly_briefs(
         self, workspace_token: str, year_month: str | None = None
@@ -1636,16 +1903,18 @@ class DemoStore:
         now = _utc_and_ist_timestamp()
         with self._connect() as conn:
             conn.execute("DELETE FROM workspace_briefs")
+            conn.execute("DELETE FROM auth_users")
             conn.execute("DELETE FROM workspace_accounts WHERE workspace_token != ?", (workspace_token,))
             conn.execute(
                 """
                 INSERT INTO workspace_accounts (
-                    workspace_token, email, plan_tier, company_name,
+                    workspace_token, email, plan_tier, display_name, company_name,
                     razorpay_order_id, razorpay_payment_id, upgraded_at,
                     created_at, updated_at
-                ) VALUES (?, ?, 'starter', NULL, NULL, NULL, NULL, ?, ?)
+                ) VALUES (?, ?, 'starter', NULL, NULL, NULL, NULL, NULL, ?, ?)
                 ON CONFLICT(workspace_token) DO UPDATE SET
                     plan_tier = 'starter',
+                    display_name = NULL,
                     company_name = NULL,
                     razorpay_order_id = NULL,
                     razorpay_payment_id = NULL,

@@ -43,9 +43,13 @@ class TestDedicatedLoginAndFreshWorkspace(unittest.TestCase):
         html = login_resp.get_data(as_text=True)
 
         self.assertIn("Sign In", html)
+        self.assertIn("Create Account", html)
+        self.assertIn('id="auth-tab-signin"', html)
+        self.assertIn('id="auth-tab-register"', html)
         self.assertIn('id="login-form"', html)
         self.assertIn('id="login-email"', html)
         self.assertIn('id="login-password"', html)
+        self.assertIn('id="login-confirm-password"', html)
         self.assertIn('id="login-submit-btn"', html)
         self.assertIn('id="autofill-demo-btn"', html)
         self.assertIn("Auto-fill Demo Credentials", html)
@@ -147,6 +151,247 @@ class TestDedicatedLoginAndFreshWorkspace(unittest.TestCase):
         after_logout = self.client.get("/")
         self.assertEqual(after_logout.status_code, 302)
         self.assertTrue(after_logout.headers["Location"].endswith("/login"))
+
+    def test_create_account_registers_isolated_workspace_and_persists_login(self):
+        # Invalid email, short password, and mismatched confirm password -> 400
+        bad_email = self.client.post(
+            "/api/auth/register",
+            json={"email": "not-an-email", "password": "Password123"},
+        )
+        self.assertEqual(bad_email.status_code, 400)
+
+        short_pw = self.client.post(
+            "/api/auth/register",
+            json={"email": "alice@studio.in", "password": "123"},
+        )
+        self.assertEqual(short_pw.status_code, 400)
+
+        mismatch = self.client.post(
+            "/api/auth/register",
+            json={
+                "email": "alice@studio.in",
+                "password": "Password123",
+                "confirm_password": "Password456",
+            },
+        )
+        self.assertEqual(mismatch.status_code, 400)
+
+        # Duplicate demo email -> 409
+        dup_demo = self.client.post(
+            "/api/auth/register",
+            json={"email": "DEMO@briefready.in", "password": "Password123"},
+        )
+        self.assertEqual(dup_demo.status_code, 409)
+
+        # Valid registration -> 201, isolated Starter workspace (0/3), no plaintext password stored
+        reg = self.client.post(
+            "/api/auth/register",
+            json={
+                "email": "  Alice@Studio.IN ",
+                "password": "SecretPass123",
+                "confirm_password": "SecretPass123",
+            },
+        )
+        self.assertEqual(reg.status_code, 201)
+        reg_data = reg.get_json()
+        self.assertTrue(reg_data["authenticated"])
+        self.assertEqual(reg_data["email"], "alice@studio.in")
+        self.assertTrue(reg_data["workspace_token"].startswith("ws_"))
+        self.assertNotEqual(reg_data["workspace_token"], DEMO_WORKSPACE_TOKEN)
+        self.assertEqual(reg_data["billing"]["plan_tier"], "starter")
+        self.assertEqual(reg_data["billing"]["monthly_used"], 0)
+        self.assertEqual(reg_data["billing"]["monthly_limit"], 3)
+        self.assertEqual(reg_data["billing"]["company_name"], "")
+
+        # Duplicate registered email -> 409
+        dup_user = self.client.post(
+            "/api/auth/register",
+            json={"email": "alice@studio.in", "password": "AnotherPassword123"},
+        )
+        self.assertEqual(dup_user.status_code, 409)
+
+        # Password stored as salted hash, never plaintext
+        conn = sqlite3.connect(self.db_path)
+        try:
+            row = conn.execute(
+                "SELECT email, password_hash, workspace_token FROM auth_users WHERE email = ?",
+                ("alice@studio.in",),
+            ).fetchone()
+        finally:
+            conn.close()
+        self.assertIsNotNone(row)
+        self.assertNotEqual(row[1], "SecretPass123")
+        self.assertIn(":", row[1])
+
+        # Authenticated GET / loads new user's workspace
+        ws_resp = self.client.get("/")
+        self.assertEqual(ws_resp.status_code, 200)
+        match = re.search(
+            r'<script id="demo-bootstrap-data" type="application/json">(.*?)</script>',
+            ws_resp.get_data(as_text=True),
+            re.DOTALL,
+        )
+        self.assertIsNotNone(match)
+        bootstrap = json.loads(match.group(1))
+        self.assertTrue(bootstrap["active"])
+        self.assertEqual(bootstrap["user_email"], "alice@studio.in")
+        self.assertEqual(bootstrap["workspace_token"], reg_data["workspace_token"])
+
+        # Save a brief and upgrade Alice to Pro
+        save_res = self.client.post(
+            "/api/workspace/briefs",
+            json={
+                "project_title": "Alice Studio Brief",
+                "client_message": "Need a brand site.",
+                "brief_draft": "CONFIRMED SCOPE\n• Brand site",
+            },
+        )
+        self.assertEqual(save_res.status_code, 200)
+        self.client.post("/api/billing/reset-plan", json={"plan_tier": "pro"})
+
+        # Sign out, reject wrong password, then sign back in cleanly
+        self.client.post("/api/auth/logout")
+        bad_login = self.client.post(
+            "/api/auth/login",
+            json={"email": "alice@studio.in", "password": "WrongPassword"},
+        )
+        self.assertEqual(bad_login.status_code, 401)
+
+        ok_login = self.client.post(
+            "/api/auth/login",
+            json={"email": "ALICE@studio.in", "password": "SecretPass123"},
+        )
+        self.assertEqual(ok_login.status_code, 200)
+        ok_data = ok_login.get_json()
+        self.assertEqual(len(ok_data["briefs"]), 1)
+        self.assertEqual(ok_data["briefs"][0]["project_title"], "Alice Studio Brief")
+        self.assertEqual(ok_data["billing"]["plan_tier"], "pro")
+
+        # Switch to demo account in a clean client -> completely isolated (0 briefs, Starter 0/3)
+        demo_client = self.app.test_client()
+        demo_login = demo_client.post("/api/auth/login", json=DEMO_ACCOUNT).get_json()
+        self.assertEqual(demo_login["workspace_token"], DEMO_WORKSPACE_TOKEN)
+        self.assertEqual(demo_login["briefs"], [])
+        self.assertEqual(demo_login["billing"]["plan_tier"], "starter")
+        self.assertEqual(demo_login["billing"]["monthly_used"], 0)
+
+    def test_profile_updates_and_password_change_flow(self):
+        # Profile and change-password routes require authentication
+        self.assertEqual(self.client.get("/api/profile").status_code, 401)
+        self.assertEqual(
+            self.client.put("/api/profile", json={"display_name": "Nope"}).status_code, 401
+        )
+        self.assertEqual(
+            self.client.post("/api/auth/change-password", json={}).status_code, 401
+        )
+
+        # Demo account: Profile renders cleanly, display_name updates, company_name gated on Starter, password change -> 403
+        self.client.post("/api/auth/login", json=DEMO_ACCOUNT)
+        html = self.client.get("/").get_data(as_text=True)
+        self.assertIn('id="profile-btn"', html)
+        self.assertIn('id="profile-modal"', html)
+        self.assertNotIn(DEMO_ACCOUNT["email"], html.split('<script id="demo-bootstrap-data"')[0])
+
+        demo_profile = self.client.get("/api/profile").get_json()
+        self.assertEqual(demo_profile["email"], DEMO_ACCOUNT["email"])
+        self.assertTrue(demo_profile["is_demo"])
+        self.assertEqual(demo_profile["plan_tier"], "starter")
+
+        upd_demo = self.client.put(
+            "/api/profile", json={"display_name": "Judge Evaluator"}
+        )
+        self.assertEqual(upd_demo.status_code, 200)
+        self.assertEqual(upd_demo.get_json()["profile"]["display_name"], "Judge Evaluator")
+
+        gated_company = self.client.put(
+            "/api/profile", json={"company_name": "Not Studio Yet"}
+        )
+        self.assertEqual(gated_company.status_code, 403)
+
+        demo_pw = self.client.post(
+            "/api/auth/change-password",
+            json={
+                "current_password": DEMO_ACCOUNT["password"],
+                "new_password": "NewDemoPassword123",
+                "confirm_password": "NewDemoPassword123",
+            },
+        )
+        self.assertEqual(demo_pw.status_code, 403)
+        self.assertIn("shared demo account", demo_pw.get_json()["error"])
+
+        # Newly registered user: update display_name, Studio company_name, and change password
+        user_client = self.app.test_client()
+        user_client.post(
+            "/api/auth/register",
+            json={
+                "email": "rohan@craftstudio.in",
+                "password": "OldPassword123",
+                "confirm_password": "OldPassword123",
+            },
+        )
+        user_prof = user_client.get("/api/profile").get_json()
+        self.assertFalse(user_prof["is_demo"])
+        self.assertEqual(user_prof["email"], "rohan@craftstudio.in")
+
+        user_client.post("/api/billing/reset-plan", json={"plan_tier": "studio"})
+        saved_prof = user_client.put(
+            "/api/profile",
+            json={"display_name": "Rohan Kulkarni", "company_name": "Craft Studio Pune"},
+        )
+        self.assertEqual(saved_prof.status_code, 200)
+        prof_body = saved_prof.get_json()
+        self.assertEqual(prof_body["profile"]["display_name"], "Rohan Kulkarni")
+        self.assertEqual(prof_body["profile"]["company_name"], "Craft Studio Pune")
+        self.assertEqual(prof_body["billing"]["company_name"], "Craft Studio Pune")
+
+        # Validation failures on change-password -> 400
+        wrong_cur = user_client.post(
+            "/api/auth/change-password",
+            json={
+                "current_password": "WrongPassword",
+                "new_password": "NewPassword456",
+                "confirm_password": "NewPassword456",
+            },
+        )
+        self.assertEqual(wrong_cur.status_code, 400)
+
+        mismatch_new = user_client.post(
+            "/api/auth/change-password",
+            json={
+                "current_password": "OldPassword123",
+                "new_password": "NewPassword456",
+                "confirm_password": "Mismatch789",
+            },
+        )
+        self.assertEqual(mismatch_new.status_code, 400)
+
+        # Successful password change -> old password rejected, new password signs in cleanly
+        ok_pw = user_client.post(
+            "/api/auth/change-password",
+            json={
+                "current_password": "OldPassword123",
+                "new_password": "NewPassword456",
+                "confirm_password": "NewPassword456",
+            },
+        )
+        self.assertEqual(ok_pw.status_code, 200)
+
+        user_client.post("/api/auth/logout")
+        self.assertEqual(
+            user_client.post(
+                "/api/auth/login",
+                json={"email": "rohan@craftstudio.in", "password": "OldPassword123"},
+            ).status_code,
+            401,
+        )
+        relogin = user_client.post(
+            "/api/auth/login",
+            json={"email": "rohan@craftstudio.in", "password": "NewPassword456"},
+        )
+        self.assertEqual(relogin.status_code, 200)
+        persisted = user_client.get("/api/profile").get_json()
+        self.assertEqual(persisted["display_name"], "Rohan Kulkarni")
+        self.assertEqual(persisted["company_name"], "Craft Studio Pune")
 
 
 if __name__ == "__main__":

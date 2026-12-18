@@ -129,16 +129,22 @@ def create_app(
         with urllib.request.urlopen(req, timeout=15) as resp:  # noqa: S310
             return json.loads(resp.read().decode("utf-8"))
 
+    def _is_authenticated_token(token: str | None) -> bool:
+        return bool(token and demo_store.workspace_exists(token))
+
     def _get_demo_bootstrap() -> dict:
         token = session.get("workspace_token")
         key_id, key_secret = _razorpay_credentials()
         rzp_configured = bool(key_id and key_secret)
-        if token == DEMO_WORKSPACE_TOKEN:
+        if _is_authenticated_token(token):
             email = session.get("demo_user_email") or DEMO_ACCOUNT["email"]
             demo_store.ensure_workspace_account(token, email)
             briefs = demo_store.list_workspace_briefs(token)
             billing = demo_store.get_billing_status(
                 token, razorpay_configured=rzp_configured
+            )
+            profile = demo_store.get_profile(
+                token, email=email, razorpay_configured=rzp_configured
             )
             return {
                 "active": True,
@@ -146,6 +152,7 @@ def create_app(
                 "user_email": email,
                 "briefs": briefs,
                 "billing": billing,
+                "profile": profile,
                 "templates": list(DOMAIN_TEMPLATES.values()),
             }
         return {
@@ -154,12 +161,14 @@ def create_app(
             "user_email": None,
             "briefs": [],
             "billing": None,
+            "profile": None,
             "templates": list(DOMAIN_TEMPLATES.values()),
         }
 
     @app.get("/")
     def workspace():
-        if session.get("workspace_token") != DEMO_WORKSPACE_TOKEN:
+        token = session.get("workspace_token")
+        if not _is_authenticated_token(token):
             return redirect(url_for("login_page"))
         return render_template(
             "index.html",
@@ -173,13 +182,54 @@ def create_app(
 
     @app.get("/login")
     def login_page():
-        if session.get("workspace_token") == DEMO_WORKSPACE_TOKEN:
+        if _is_authenticated_token(session.get("workspace_token")):
             return redirect(url_for("workspace"))
         return render_template(
             "login.html",
             app_name=app.config["APP_NAME"],
             app_subtitle=app.config["APP_SUBTITLE"],
             demo_account=DEMO_ACCOUNT,
+        )
+
+    @app.post("/api/auth/register")
+    @app.post("/api/auth/signup")
+    def auth_register():
+        payload = request.get_json(silent=True) or {}
+        if not payload and request.form:
+            payload = request.form.to_dict()
+
+        email = (payload.get("email") or "").strip().lower()
+        password = str(payload.get("password") or "")
+        if "confirm_password" in payload:
+            confirm_password = str(payload.get("confirm_password") or "")
+            if password != confirm_password:
+                return jsonify({"error": "Passwords do not match."}), 400
+
+        key_id, key_secret = _razorpay_credentials()
+        rzp_configured = bool(key_id and key_secret)
+        try:
+            user = demo_store.register_user(
+                email, password, razorpay_configured=rzp_configured
+            )
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        except FileExistsError as exc:
+            return jsonify({"error": str(exc)}), 409
+
+        session["workspace_token"] = user["workspace_token"]
+        session["demo_user_email"] = user["email"]
+        return (
+            jsonify(
+                {
+                    "authenticated": True,
+                    "email": user["email"],
+                    "workspace_token": user["workspace_token"],
+                    "redirect_url": url_for("workspace"),
+                    "briefs": [],
+                    "billing": user["billing"],
+                }
+            ),
+            201,
         )
 
     @app.post("/api/auth/login")
@@ -193,27 +243,25 @@ def create_app(
         if not email or not password:
             return jsonify({"error": "Please enter both email and password."}), 400
 
-        if (
-            email.lower() != DEMO_ACCOUNT["email"].lower()
-            or password != DEMO_ACCOUNT["password"]
-        ):
+        user = demo_store.authenticate_user(email, password)
+        if user is None:
             return jsonify(
-                {"error": "Invalid email or password. Use the demo credentials below to sign in."}
+                {"error": "Invalid email or password. Use the demo credentials below or create a new account."}
             ), 401
 
-        session["workspace_token"] = DEMO_WORKSPACE_TOKEN
-        session["demo_user_email"] = DEMO_ACCOUNT["email"]
-        demo_store.ensure_workspace_account(DEMO_WORKSPACE_TOKEN, DEMO_ACCOUNT["email"])
-        briefs = demo_store.list_workspace_briefs(DEMO_WORKSPACE_TOKEN)
+        workspace_token = user["workspace_token"]
+        session["workspace_token"] = workspace_token
+        session["demo_user_email"] = user["email"]
+        briefs = demo_store.list_workspace_briefs(workspace_token)
         key_id, key_secret = _razorpay_credentials()
         billing = demo_store.get_billing_status(
-            DEMO_WORKSPACE_TOKEN, razorpay_configured=bool(key_id and key_secret)
+            workspace_token, razorpay_configured=bool(key_id and key_secret)
         )
         return jsonify(
             {
                 "authenticated": True,
-                "email": DEMO_ACCOUNT["email"],
-                "workspace_token": DEMO_WORKSPACE_TOKEN,
+                "email": user["email"],
+                "workspace_token": workspace_token,
                 "redirect_url": url_for("workspace"),
                 "briefs": briefs,
                 "billing": billing,
@@ -230,6 +278,76 @@ def create_app(
                 "redirect_url": url_for("login_page"),
             }
         )
+
+    @app.get("/api/profile")
+    def get_user_profile():
+        token = session.get("workspace_token")
+        if not _is_authenticated_token(token):
+            return jsonify({"error": "Authentication required."}), 401
+        key_id, key_secret = _razorpay_credentials()
+        return jsonify(
+            demo_store.get_profile(
+                token,
+                email=session.get("demo_user_email") or "",
+                razorpay_configured=bool(key_id and key_secret),
+            )
+        )
+
+    @app.put("/api/profile")
+    @app.post("/api/profile")
+    def update_user_profile():
+        token = session.get("workspace_token")
+        if not _is_authenticated_token(token):
+            return jsonify({"error": "Authentication required."}), 401
+        payload = request.get_json(silent=True) or {}
+        has_display = "display_name" in payload
+        has_company = "company_name" in payload
+        key_id, key_secret = _razorpay_credentials()
+        rzp_configured = bool(key_id and key_secret)
+        try:
+            profile, billing = demo_store.update_profile(
+                token,
+                display_name=str(payload.get("display_name") or "") if has_display else None,
+                company_name=str(payload.get("company_name") or "") if has_company else None,
+                email=session.get("demo_user_email") or "",
+                razorpay_configured=rzp_configured,
+            )
+        except PermissionError as exc:
+            billing = demo_store.get_billing_status(
+                token, razorpay_configured=rzp_configured
+            )
+            return (
+                jsonify(
+                    {
+                        "error": str(exc),
+                        "code": "PLAN_UPGRADE_REQUIRED",
+                        "required_plan": "studio",
+                        "billing": billing,
+                    }
+                ),
+                403,
+            )
+        return jsonify({"profile": profile, "billing": billing})
+
+    @app.post("/api/auth/change-password")
+    def auth_change_password():
+        token = session.get("workspace_token")
+        if not _is_authenticated_token(token):
+            return jsonify({"error": "Authentication required."}), 401
+        payload = request.get_json(silent=True) or {}
+        try:
+            demo_store.change_password(
+                token,
+                email=session.get("demo_user_email") or "",
+                current_password=str(payload.get("current_password") or ""),
+                new_password=str(payload.get("new_password") or ""),
+                confirm_password=str(payload.get("confirm_password") or ""),
+            )
+        except PermissionError as exc:
+            return jsonify({"error": str(exc)}), 403
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        return jsonify({"updated": True, "message": "Password updated successfully."})
 
     @app.get("/api/demo/workspace")
     def get_demo_workspace():

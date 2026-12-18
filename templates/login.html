@@ -19,10 +19,33 @@
   </header>
 
   <main class="login-stack">
-    <section class="card login-card" aria-label="Sign In">
+    <section class="card login-card" aria-label="Workspace Authentication">
+      <div class="auth-mode-tabs" role="tablist" aria-label="Authentication mode">
+        <button
+          type="button"
+          id="auth-tab-signin"
+          class="auth-mode-tab is-active"
+          role="tab"
+          aria-selected="true"
+          data-auth-mode="signin"
+        >
+          Sign In
+        </button>
+        <button
+          type="button"
+          id="auth-tab-register"
+          class="auth-mode-tab"
+          role="tab"
+          aria-selected="false"
+          data-auth-mode="register"
+        >
+          Create Account
+        </button>
+      </div>
+
       <div class="login-card-head">
-        <h2 class="card-title">Sign In</h2>
-        <p class="card-description">
+        <h2 id="login-card-title" class="card-title">Sign In</h2>
+        <p id="login-card-subtitle" class="card-description">
           Enter your workspace credentials to access client briefs and scope forks.
         </p>
       </div>
@@ -51,6 +74,18 @@
             autocomplete="current-password"
             placeholder="Enter your password"
             required
+          />
+        </label>
+
+        <label class="field-group" id="confirm-password-group" for="login-confirm-password" hidden>
+          <span class="field-label">Confirm Password</span>
+          <input
+            type="password"
+            id="login-confirm-password"
+            name="confirm_password"
+            class="input"
+            autocomplete="new-password"
+            placeholder="Re-enter password (min 6 characters)"
           />
         </label>
 

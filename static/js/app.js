@@ -99,6 +99,23 @@
     simulatedCheckoutSummary: document.getElementById("simulated-checkout-summary"),
     simulatedCheckoutCancelBtn: document.getElementById("simulated-checkout-cancel-btn"),
     simulatedCheckoutConfirmBtn: document.getElementById("simulated-checkout-confirm-btn"),
+    profileBtn: document.getElementById("profile-btn"),
+    profileModal: document.getElementById("profile-modal"),
+    profileCloseBtn: document.getElementById("profile-close-btn"),
+    profileEmailValue: document.getElementById("profile-email-value"),
+    profilePlanBadge: document.getElementById("profile-plan-badge"),
+    profileFeedbackBanner: document.getElementById("profile-feedback-banner"),
+    profileDetailsForm: document.getElementById("profile-details-form"),
+    profileDisplayNameInput: document.getElementById("profile-display-name-input"),
+    profileCompanyGroup: document.getElementById("profile-company-group"),
+    profileCompanyInput: document.getElementById("profile-company-input"),
+    saveProfileBtn: document.getElementById("save-profile-btn"),
+    profileDemoPwNote: document.getElementById("profile-demo-pw-note"),
+    profilePasswordForm: document.getElementById("profile-password-form"),
+    profileCurrentPassword: document.getElementById("profile-current-password"),
+    profileNewPassword: document.getElementById("profile-new-password"),
+    profileConfirmPassword: document.getElementById("profile-confirm-password"),
+    changePasswordBtn: document.getElementById("change-password-btn"),
     demoBootstrapEl: document.getElementById("demo-bootstrap-data"),
   };
 
@@ -118,10 +135,12 @@
   let activeBriefKey = null;
   let activeBriefStatus = null;
   let billingStatus = null;
+  let profileStatus = null;
   let drawerOpen = false;
   let drawerCloseTimer = null;
   let confirmDoneOpen = false;
   let pricingModalOpen = false;
+  let profileModalOpen = false;
   let studioBrandOpen = false;
   let pendingOrder = null;
   let razorpayScriptPromise = null;
@@ -2428,9 +2447,209 @@
     ) {
       els.studioCompanyInput.value = (billing && billing.company_name) || "";
     }
+    if (profileStatus && billing) {
+      profileStatus.plan_tier = billing.plan_tier;
+      profileStatus.plan_name = billing.plan_name;
+      profileStatus.company_name = billing.company_name || "";
+    }
+    renderProfileUI();
     renderTemplateSelectorUI();
     if (forkAnalysis && editingForkSlots.size === 0) {
       renderForks(forkAnalysis);
+    }
+  }
+
+  function showProfileFeedback(message, isAlert = false) {
+    if (!els.profileFeedbackBanner) return;
+    if (!message) {
+      els.profileFeedbackBanner.textContent = "";
+      els.profileFeedbackBanner.hidden = true;
+      els.profileFeedbackBanner.classList.remove("is-alert", "is-accent");
+      return;
+    }
+    els.profileFeedbackBanner.textContent = message;
+    els.profileFeedbackBanner.classList.toggle("is-alert", isAlert);
+    els.profileFeedbackBanner.classList.toggle("is-accent", !isAlert);
+    els.profileFeedbackBanner.hidden = false;
+  }
+
+  function renderProfileUI() {
+    const tier =
+      (billingStatus && billingStatus.plan_tier) ||
+      (profileStatus && profileStatus.plan_tier) ||
+      "starter";
+    const planName =
+      (billingStatus && billingStatus.plan_name) ||
+      (profileStatus && profileStatus.plan_name) ||
+      "Starter";
+    const companyName =
+      (billingStatus && billingStatus.company_name) ||
+      (profileStatus && profileStatus.company_name) ||
+      "";
+    const email = (profileStatus && profileStatus.email) || "";
+    const isDemo = Boolean(profileStatus && profileStatus.is_demo);
+
+    if (els.profileEmailValue) {
+      els.profileEmailValue.textContent = email;
+    }
+    if (els.profilePlanBadge) {
+      els.profilePlanBadge.textContent = planName;
+    }
+    if (
+      els.profileDisplayNameInput &&
+      document.activeElement !== els.profileDisplayNameInput
+    ) {
+      els.profileDisplayNameInput.value = (profileStatus && profileStatus.display_name) || "";
+    }
+    if (els.profileCompanyGroup) {
+      els.profileCompanyGroup.hidden = tier !== "studio";
+    }
+    if (
+      els.profileCompanyInput &&
+      document.activeElement !== els.profileCompanyInput
+    ) {
+      els.profileCompanyInput.value = companyName;
+    }
+    if (els.profileDemoPwNote) {
+      els.profileDemoPwNote.hidden = !isDemo;
+    }
+    if (els.profilePasswordForm) {
+      els.profilePasswordForm.hidden = isDemo;
+    }
+  }
+
+  async function openProfileModal() {
+    if (!els.profileModal) return;
+    profileModalOpen = true;
+    showProfileFeedback("");
+    renderProfileUI();
+    els.profileModal.hidden = false;
+    if (els.profileDisplayNameInput) {
+      els.profileDisplayNameInput.focus();
+    } else if (els.profileCloseBtn) {
+      els.profileCloseBtn.focus();
+    }
+    try {
+      const response = await fetch("/api/profile");
+      if (response.ok) {
+        const data = await response.json();
+        profileStatus = data;
+        renderProfileUI();
+      }
+    } catch {
+      // Keep bootstrap snapshot on transient failure.
+    }
+  }
+
+  function closeProfileModal() {
+    if (!els.profileModal) return;
+    profileModalOpen = false;
+    showProfileFeedback("");
+    if (els.profileCurrentPassword) els.profileCurrentPassword.value = "";
+    if (els.profileNewPassword) els.profileNewPassword.value = "";
+    if (els.profileConfirmPassword) els.profileConfirmPassword.value = "";
+    els.profileModal.hidden = true;
+  }
+
+  async function handleSaveProfile(event) {
+    if (event) event.preventDefault();
+    if (!els.saveProfileBtn) return;
+    showProfileFeedback("");
+    const displayName = els.profileDisplayNameInput
+      ? els.profileDisplayNameInput.value.trim()
+      : "";
+    const payload = { display_name: displayName };
+    if (isStudioPlan() && els.profileCompanyInput) {
+      payload.company_name = els.profileCompanyInput.value.trim();
+    }
+
+    els.saveProfileBtn.disabled = true;
+    els.saveProfileBtn.textContent = "Saving...";
+    try {
+      const response = await fetch("/api/profile", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data.error || `Unable to save profile (${response.status})`);
+      }
+      if (data.profile) {
+        profileStatus = data.profile;
+      }
+      if (data.billing) {
+        billingStatus = data.billing;
+        renderBillingUI();
+      } else {
+        renderProfileUI();
+      }
+      showProfileFeedback("Profile updated.", false);
+      setStatus("Profile saved.", "accent");
+    } catch (err) {
+      showProfileFeedback(err.message, true);
+    } finally {
+      els.saveProfileBtn.disabled = false;
+      els.saveProfileBtn.textContent = "Save Profile";
+    }
+  }
+
+  async function handleChangePassword(event) {
+    if (event) event.preventDefault();
+    if (!els.changePasswordBtn) return;
+    showProfileFeedback("");
+
+    const currentPassword = els.profileCurrentPassword
+      ? els.profileCurrentPassword.value
+      : "";
+    const newPassword = els.profileNewPassword
+      ? els.profileNewPassword.value
+      : "";
+    const confirmPassword = els.profileConfirmPassword
+      ? els.profileConfirmPassword.value
+      : "";
+
+    if (!currentPassword) {
+      showProfileFeedback("Please enter your current password.", true);
+      if (els.profileCurrentPassword) els.profileCurrentPassword.focus();
+      return;
+    }
+    if (newPassword.length < 6) {
+      showProfileFeedback("New password must be at least 6 characters.", true);
+      if (els.profileNewPassword) els.profileNewPassword.focus();
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      showProfileFeedback("New password and confirmation do not match.", true);
+      if (els.profileConfirmPassword) els.profileConfirmPassword.focus();
+      return;
+    }
+
+    els.changePasswordBtn.disabled = true;
+    els.changePasswordBtn.textContent = "Updating...";
+    try {
+      const response = await fetch("/api/auth/change-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          current_password: currentPassword,
+          new_password: newPassword,
+          confirm_password: confirmPassword,
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data.error || `Unable to update password (${response.status})`);
+      }
+      if (els.profileCurrentPassword) els.profileCurrentPassword.value = "";
+      if (els.profileNewPassword) els.profileNewPassword.value = "";
+      if (els.profileConfirmPassword) els.profileConfirmPassword.value = "";
+      showProfileFeedback(data.message || "Password updated successfully.", false);
+    } catch (err) {
+      showProfileFeedback(err.message, true);
+    } finally {
+      els.changePasswordBtn.disabled = false;
+      els.changePasswordBtn.textContent = "Update Password";
     }
   }
 
@@ -2682,6 +2901,18 @@
         if (bootstrap && bootstrap.billing) {
           billingStatus = bootstrap.billing;
         }
+        if (bootstrap && bootstrap.profile) {
+          profileStatus = bootstrap.profile;
+        } else if (bootstrap && bootstrap.user_email) {
+          profileStatus = {
+            email: bootstrap.user_email,
+            display_name: "",
+            plan_tier: (billingStatus && billingStatus.plan_tier) || "starter",
+            plan_name: (billingStatus && billingStatus.plan_name) || "Starter",
+            company_name: (billingStatus && billingStatus.company_name) || "",
+            is_demo: bootstrap.workspace_token === "demo-workspace-briefready",
+          };
+        }
         if (bootstrap && Array.isArray(bootstrap.templates)) {
           domainTemplates = bootstrap.templates;
         }
@@ -2868,9 +3099,30 @@
       }
     });
   }
+  if (els.profileBtn) {
+    els.profileBtn.addEventListener("click", openProfileModal);
+  }
+  if (els.profileCloseBtn) {
+    els.profileCloseBtn.addEventListener("click", closeProfileModal);
+  }
+  if (els.profileModal) {
+    els.profileModal.addEventListener("click", (event) => {
+      if (event.target === els.profileModal) {
+        closeProfileModal();
+      }
+    });
+  }
+  if (els.profileDetailsForm) {
+    els.profileDetailsForm.addEventListener("submit", handleSaveProfile);
+  }
+  if (els.profilePasswordForm) {
+    els.profilePasswordForm.addEventListener("submit", handleChangePassword);
+  }
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
-      if (studioBrandOpen) {
+      if (profileModalOpen) {
+        closeProfileModal();
+      } else if (studioBrandOpen) {
         closeStudioBrandPopover();
       } else if (pricingModalOpen) {
         closePricingModal();
