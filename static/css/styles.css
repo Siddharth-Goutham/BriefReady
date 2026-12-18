@@ -849,6 +849,12 @@ textarea:focus-visible {
   color: var(--teal-navy);
 }
 
+.field-help {
+  font-size: 11.5px;
+  color: var(--teal-navy);
+  opacity: 0.72;
+}
+
 .input,
 .textarea {
   width: 100%;

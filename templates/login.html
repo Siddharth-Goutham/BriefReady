@@ -6,13 +6,8 @@
 <div class="login-shell" id="login-shell">
   <header class="login-brand-header">
     <div class="brand-lockup">
-      <img
-        src="{{ url_for('static', filename='img/briefready-logo.svg') }}"
-        alt="{{ app_name }} logo"
-        class="brand-logo"
-        width="32"
-        height="32"
-      />
+      <img src="{{ url_for('static', filename='img/briefready-logo.svg') }}" alt="{{ app_name }} logo"
+        class="brand-logo" width="32" height="32" />
       <h1 class="brand-title">{{ app_name }}</h1>
     </div>
     <p class="brand-subtitle">Client Scoping Workspace</p>
@@ -21,24 +16,12 @@
   <main class="login-stack">
     <section class="card login-card" aria-label="Workspace Authentication">
       <div class="auth-mode-tabs" role="tablist" aria-label="Authentication mode">
-        <button
-          type="button"
-          id="auth-tab-signin"
-          class="auth-mode-tab is-active"
-          role="tab"
-          aria-selected="true"
-          data-auth-mode="signin"
-        >
+        <button type="button" id="auth-tab-signin" class="auth-mode-tab is-active" role="tab" aria-selected="true"
+          data-auth-mode="signin">
           Sign In
         </button>
-        <button
-          type="button"
-          id="auth-tab-register"
-          class="auth-mode-tab"
-          role="tab"
-          aria-selected="false"
-          data-auth-mode="register"
-        >
+        <button type="button" id="auth-tab-register" class="auth-mode-tab" role="tab" aria-selected="false"
+          data-auth-mode="register">
           Create Account
         </button>
       </div>
@@ -51,42 +34,28 @@
       </div>
 
       <form id="login-form" class="login-form" novalidate>
+        <label class="field-group" id="full-name-group" for="login-full-name" hidden>
+          <span class="field-label">Full Name</span>
+          <input type="text" id="login-full-name" name="display_name" class="input" autocomplete="name" maxlength="80"
+            placeholder="Your full name" />
+        </label>
+
         <label class="field-group" for="login-email">
           <span class="field-label">Email</span>
-          <input
-            type="email"
-            id="login-email"
-            name="email"
-            class="input"
-            autocomplete="email"
-            placeholder="demo@briefready.in"
-            required
-          />
+          <input type="email" id="login-email" name="email" class="input" autocomplete="email"
+            placeholder="demo@briefready.in" required />
         </label>
 
         <label class="field-group" for="login-password">
           <span class="field-label">Password</span>
-          <input
-            type="password"
-            id="login-password"
-            name="password"
-            class="input"
-            autocomplete="current-password"
-            placeholder="Enter your password"
-            required
-          />
+          <input type="password" id="login-password" name="password" class="input" autocomplete="current-password"
+            placeholder="Enter your password" required />
         </label>
 
         <label class="field-group" id="confirm-password-group" for="login-confirm-password" hidden>
           <span class="field-label">Confirm Password</span>
-          <input
-            type="password"
-            id="login-confirm-password"
-            name="confirm_password"
-            class="input"
-            autocomplete="new-password"
-            placeholder="Re-enter password (min 6 characters)"
-          />
+          <input type="password" id="login-confirm-password" name="confirm_password" class="input"
+            autocomplete="new-password" placeholder="Re-enter password (min 6 characters)" />
         </label>
 
         <div id="login-error" class="status-banner is-alert" role="alert" hidden></div>

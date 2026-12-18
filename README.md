@@ -217,12 +217,12 @@ Run the full unit/integration test suite (uses isolated temporary SQLite databas
 ```bash
 python -m unittest discover -s tests -v
 ```
-Current suite covers **62 tests** across:
+Current suite covers **63 tests** across:
 - `tests/test_app.py` (routes, `/health`, `Config.llm_status()` whitespace stripping, auth redirect, ProxyFix HTTPS share URLs)
 - `tests/test_guard_and_gate.py` (PII masking, untrusted block escaping, Quote Gate verification, cache persistence)
 - `tests/test_forks.py` (10 slots, INR effort calculation, retries, fallback)
 - `tests/test_share.py` (`/share/<slug>` creation, locking, DB resolution, Postgres adapter)
-- `tests/test_demo.py` (dedicated `/login`, `Open Demo Workspace` shortcut, `Create Account`, `Profile` / password updates, fresh empty workspace)
+- `tests/test_demo.py` (dedicated `/login`, `Open Demo Workspace` shortcut, `Create Account` with required Full Name, `Profile` / password updates, fresh empty workspace)
 - `tests/test_workspace_drawer.py` (drawer lifecycle, status transitions, `Mark as Done`)
 - `tests/test_billing_and_quota.py` (Starter 3-brief cap, `Done` quota counting, Razorpay HMAC & simulated upgrade, test-mode plan reset)
 - `tests/test_exports.py` (Starter `403` export gating, Pro/Studio PDF & WhatsApp exports, `Prepared by:` PDF line)

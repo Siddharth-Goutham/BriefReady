@@ -975,9 +975,13 @@ class DemoStore:
         email: str,
         password: str,
         *,
+        display_name: str = "",
         razorpay_configured: bool = False,
     ) -> dict[str, Any]:
         """Register a new user account with a hashed password and isolated Starter workspace."""
+        clean_display = " ".join(str(display_name or "").strip().split())[:80]
+        if len(clean_display) < 2:
+            raise ValueError("Please enter your full name (at least 2 characters).")
         clean_email = (email or "").strip().lower()
         if not clean_email or not _EMAIL_RE.match(clean_email):
             raise ValueError("Please enter a valid email address.")
@@ -1014,11 +1018,11 @@ class DemoStore:
             conn.execute(
                 """
                 INSERT INTO workspace_accounts (
-                    workspace_token, email, plan_tier, company_name, created_at, updated_at
-                ) VALUES (?, ?, 'starter', NULL, ?, ?)
+                    workspace_token, email, plan_tier, display_name, company_name, created_at, updated_at
+                ) VALUES (?, ?, 'starter', ?, NULL, ?, ?)
                 ON CONFLICT(workspace_token) DO NOTHING
                 """,
-                (workspace_token, clean_email, now, now),
+                (workspace_token, clean_email, clean_display, now, now),
             )
 
         billing = self.get_billing_status(
@@ -1026,6 +1030,7 @@ class DemoStore:
         )
         return {
             "email": clean_email,
+            "display_name": clean_display,
             "workspace_token": workspace_token,
             "billing": billing,
         }

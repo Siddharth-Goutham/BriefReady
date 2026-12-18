@@ -5,6 +5,8 @@
   const MIN_WAIT_MS = 950;
 
   const form = document.getElementById("login-form");
+  const fullNameGroup = document.getElementById("full-name-group");
+  const fullNameInput = document.getElementById("login-full-name");
   const emailInput = document.getElementById("login-email");
   const passwordInput = document.getElementById("login-password");
   const confirmGroup = document.getElementById("confirm-password-group");
@@ -49,8 +51,15 @@
     }
     if (cardSubtitle) {
       cardSubtitle.textContent = isRegister
-        ? "Create an isolated Starter workspace (0/3 briefs) with your own email."
+        ? "Create an isolated Starter workspace."
         : "Enter your workspace credentials to access client briefs and scope forks.";
+    }
+    if (fullNameGroup) {
+      fullNameGroup.hidden = !isRegister;
+    }
+    if (fullNameInput) {
+      fullNameInput.required = isRegister;
+      if (!isRegister) fullNameInput.value = "";
     }
     if (confirmGroup) {
       confirmGroup.hidden = !isRegister;
@@ -105,7 +114,8 @@
   modeTabs.forEach((tab) => {
     tab.addEventListener("click", () => {
       setAuthMode(tab.dataset.authMode);
-      if (emailInput) emailInput.focus();
+      if (authMode === "register" && fullNameInput) fullNameInput.focus();
+      else if (emailInput) emailInput.focus();
     });
   });
 
@@ -164,6 +174,7 @@
     });
   }
 
+  if (fullNameInput) fullNameInput.addEventListener("input", clearError);
   if (emailInput) emailInput.addEventListener("input", clearError);
   if (passwordInput) passwordInput.addEventListener("input", clearError);
   if (confirmInput) confirmInput.addEventListener("input", clearError);
@@ -173,11 +184,19 @@
       event.preventDefault();
       clearError();
 
+      const fullName = (fullNameInput ? fullNameInput.value : "")
+        .trim()
+        .replace(/\s+/g, " ");
       const email = (emailInput ? emailInput.value : "").trim().toLowerCase();
       const password = passwordInput ? passwordInput.value : "";
       const confirmPassword = confirmInput ? confirmInput.value : "";
 
       if (authMode === "register") {
+        if (!fullName || fullName.length < 2) {
+          showError("Please enter your full name (at least 2 characters).");
+          if (fullNameInput) fullNameInput.focus();
+          return;
+        }
         if (!email || !EMAIL_REGEX.test(email)) {
           showError("Please enter a valid email address.");
           if (emailInput) emailInput.focus();
@@ -208,7 +227,12 @@
       setLoading(true);
       const startedAt = Date.now();
       const endpoint = "/api/auth/register";
-      const payload = { email, password, confirm_password: confirmPassword };
+      const payload = {
+        display_name: fullName,
+        email,
+        password,
+        confirm_password: confirmPassword,
+      };
 
       try {
         const response = await fetch(endpoint, {

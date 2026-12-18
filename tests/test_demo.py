@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import sqlite3
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -13,6 +15,7 @@ from services.demo_store import (
     DEMO_WORKSPACE_TOKEN,
 )
 from services.llm_provider import LLMProvider, ProviderEndpoint
+from tests.test_exports import _extract_pdf_text_chunks
 
 
 class TestDedicatedLoginAndFreshWorkspace(unittest.TestCase):
@@ -47,6 +50,10 @@ class TestDedicatedLoginAndFreshWorkspace(unittest.TestCase):
         self.assertIn('id="auth-tab-signin"', html)
         self.assertIn('id="auth-tab-register"', html)
         self.assertIn('id="login-form"', html)
+        self.assertIn('id="full-name-group"', html)
+        self.assertIn('id="login-full-name"', html)
+        self.assertIn('placeholder="Your full name"', html)
+        self.assertNotIn("Prepared by", html)
         self.assertIn('id="login-email"', html)
         self.assertIn('id="login-password"', html)
         self.assertIn('id="login-confirm-password"', html)
@@ -155,22 +162,55 @@ class TestDedicatedLoginAndFreshWorkspace(unittest.TestCase):
         self.assertTrue(after_logout.headers["Location"].endswith("/login"))
 
     def test_create_account_registers_isolated_workspace_and_persists_login(self):
+        # Missing, whitespace, and <2-char display_name -> 400
+        missing_name = self.client.post(
+            "/api/auth/register",
+            json={
+                "email": "alice@studio.in",
+                "password": "Password123",
+                "confirm_password": "Password123",
+            },
+        )
+        self.assertEqual(missing_name.status_code, 400)
+        self.assertIn("full name", missing_name.get_json()["error"].lower())
+
+        short_name = self.client.post(
+            "/api/auth/register",
+            json={
+                "display_name": " A  ",
+                "email": "alice@studio.in",
+                "password": "Password123",
+                "confirm_password": "Password123",
+            },
+        )
+        self.assertEqual(short_name.status_code, 400)
+        self.assertIn("2 characters", short_name.get_json()["error"].lower())
+
         # Invalid email, short password, and mismatched confirm password -> 400
         bad_email = self.client.post(
             "/api/auth/register",
-            json={"email": "not-an-email", "password": "Password123"},
+            json={
+                "display_name": "Alice Fernandes",
+                "email": "not-an-email",
+                "password": "Password123",
+            },
         )
         self.assertEqual(bad_email.status_code, 400)
 
         short_pw = self.client.post(
             "/api/auth/register",
-            json={"email": "alice@studio.in", "password": "123"},
+            json={
+                "display_name": "Alice Fernandes",
+                "email": "alice@studio.in",
+                "password": "123",
+            },
         )
         self.assertEqual(short_pw.status_code, 400)
 
         mismatch = self.client.post(
             "/api/auth/register",
             json={
+                "display_name": "Alice Fernandes",
                 "email": "alice@studio.in",
                 "password": "Password123",
                 "confirm_password": "Password456",
@@ -181,14 +221,19 @@ class TestDedicatedLoginAndFreshWorkspace(unittest.TestCase):
         # Duplicate demo email -> 409
         dup_demo = self.client.post(
             "/api/auth/register",
-            json={"email": "DEMO@briefready.in", "password": "Password123"},
+            json={
+                "display_name": "Demo Clone",
+                "email": "DEMO@briefready.in",
+                "password": "Password123",
+            },
         )
         self.assertEqual(dup_demo.status_code, 409)
 
-        # Valid registration -> 201, isolated Starter workspace (0/3), no plaintext password stored
+        # Valid registration -> 201, isolated Starter workspace (0/3), trimmed Full Name saved
         reg = self.client.post(
             "/api/auth/register",
             json={
+                "display_name": "  Alice   Fernandes  ",
                 "email": "  Alice@Studio.IN ",
                 "password": "SecretPass123",
                 "confirm_password": "SecretPass123",
@@ -198,6 +243,7 @@ class TestDedicatedLoginAndFreshWorkspace(unittest.TestCase):
         reg_data = reg.get_json()
         self.assertTrue(reg_data["authenticated"])
         self.assertEqual(reg_data["email"], "alice@studio.in")
+        self.assertEqual(reg_data["display_name"], "Alice Fernandes")
         self.assertTrue(reg_data["workspace_token"].startswith("ws_"))
         self.assertNotEqual(reg_data["workspace_token"], DEMO_WORKSPACE_TOKEN)
         self.assertEqual(reg_data["billing"]["plan_tier"], "starter")
@@ -208,7 +254,11 @@ class TestDedicatedLoginAndFreshWorkspace(unittest.TestCase):
         # Duplicate registered email -> 409
         dup_user = self.client.post(
             "/api/auth/register",
-            json={"email": "alice@studio.in", "password": "AnotherPassword123"},
+            json={
+                "display_name": "Alice Two",
+                "email": "alice@studio.in",
+                "password": "AnotherPassword123",
+            },
         )
         self.assertEqual(dup_user.status_code, 409)
 
@@ -237,9 +287,13 @@ class TestDedicatedLoginAndFreshWorkspace(unittest.TestCase):
         bootstrap = json.loads(match.group(1))
         self.assertTrue(bootstrap["active"])
         self.assertEqual(bootstrap["user_email"], "alice@studio.in")
+        self.assertEqual(bootstrap["profile"]["display_name"], "Alice Fernandes")
         self.assertEqual(bootstrap["workspace_token"], reg_data["workspace_token"])
 
-        # Save a brief and upgrade Alice to Pro
+        prof_res = self.client.get("/api/profile").get_json()
+        self.assertEqual(prof_res["display_name"], "Alice Fernandes")
+
+        # Save a brief and upgrade Alice to Pro -> PDF export includes "Prepared by: Alice Fernandes"
         save_res = self.client.post(
             "/api/workspace/briefs",
             json={
@@ -249,7 +303,15 @@ class TestDedicatedLoginAndFreshWorkspace(unittest.TestCase):
             },
         )
         self.assertEqual(save_res.status_code, 200)
+        alice_brief_key = save_res.get_json()["brief"]["brief_key"]
         self.client.post("/api/billing/reset-plan", json={"plan_tier": "pro"})
+
+        pdf_resp = self.client.get(f"/api/briefs/{alice_brief_key}/export/pdf")
+        self.assertEqual(pdf_resp.status_code, 200)
+        self.assertIn(
+            "Prepared by: Alice Fernandes",
+            _extract_pdf_text_chunks(pdf_resp.data),
+        )
 
         # Sign out, reject wrong password, then sign back in cleanly
         self.client.post("/api/auth/logout")
@@ -321,11 +383,12 @@ class TestDedicatedLoginAndFreshWorkspace(unittest.TestCase):
         self.assertEqual(demo_pw.status_code, 403)
         self.assertIn("shared demo account", demo_pw.get_json()["error"])
 
-        # Newly registered user: update display_name, Studio company_name, and change password
+        # Newly registered user: starts with signup full_name, updates Profile & Studio branding, changes password
         user_client = self.app.test_client()
         user_client.post(
             "/api/auth/register",
             json={
+                "full_name": "Rohan K",
                 "email": "rohan@craftstudio.in",
                 "password": "OldPassword123",
                 "confirm_password": "OldPassword123",
@@ -334,6 +397,7 @@ class TestDedicatedLoginAndFreshWorkspace(unittest.TestCase):
         user_prof = user_client.get("/api/profile").get_json()
         self.assertFalse(user_prof["is_demo"])
         self.assertEqual(user_prof["email"], "rohan@craftstudio.in")
+        self.assertEqual(user_prof["display_name"], "Rohan K")
 
         user_client.post("/api/billing/reset-plan", json={"plan_tier": "studio"})
         saved_prof = user_client.put(
@@ -394,6 +458,157 @@ class TestDedicatedLoginAndFreshWorkspace(unittest.TestCase):
         persisted = user_client.get("/api/profile").get_json()
         self.assertEqual(persisted["display_name"], "Rohan Kulkarni")
         self.assertEqual(persisted["company_name"], "Craft Studio Pune")
+
+        # Existing/legacy account with NULL display_name in SQLite continues to log in & render cleanly
+        from werkzeug.security import generate_password_hash
+
+        conn = sqlite3.connect(self.db_path)
+        try:
+            conn.execute(
+                "INSERT INTO auth_users (email, password_hash, workspace_token, created_at) VALUES (?, ?, ?, ?)",
+                ("legacy@studio.in", generate_password_hash("LegacyPass123"), "ws_legacy_1", "2026-01-01T00:00:00Z"),
+            )
+            conn.execute(
+                "INSERT INTO workspace_accounts (workspace_token, email, plan_tier, display_name, company_name, created_at, updated_at) VALUES (?, ?, 'starter', NULL, NULL, ?, ?)",
+                ("ws_legacy_1", "legacy@studio.in", "2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z"),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        legacy_client = self.app.test_client()
+        leg_login = legacy_client.post(
+            "/api/auth/login",
+            json={"email": "legacy@studio.in", "password": "LegacyPass123"},
+        )
+        self.assertEqual(leg_login.status_code, 200)
+        self.assertEqual(legacy_client.get("/").status_code, 200)
+        leg_profile = legacy_client.get("/api/profile").get_json()
+        self.assertEqual(leg_profile["display_name"], "")
+
+    def test_login_js_requires_full_name_only_in_create_account_mode(self):
+        node_bin = shutil.which("node")
+        if not node_bin:
+            self.skipTest("node runtime unavailable")
+
+        script = r"""
+const assert = require("assert");
+const fs = require("fs");
+const vm = require("vm");
+
+function makeClassList() {
+  const s = new Set();
+  return {
+    add(...a) { a.forEach((x) => s.add(x)); },
+    remove(...a) { a.forEach((x) => s.delete(x)); },
+    toggle(x, f) { if (f === undefined) { if (s.has(x)) s.delete(x); else s.add(x); } else if (f) s.add(x); else s.delete(x); },
+    contains(x) { return s.has(x); },
+  };
+}
+const byId = new Map();
+function makeNode(id = "") {
+  const listeners = {};
+  return {
+    id,
+    value: "",
+    hidden: false,
+    required: false,
+    disabled: false,
+    placeholder: "",
+    autocomplete: "",
+    textContent: "",
+    dataset: {},
+    attributes: {},
+    classList: makeClassList(),
+    addEventListener(e, fn) { (listeners[e] = listeners[e] || []).push(fn); },
+    dispatchEvent(e) {
+      const evt = typeof e === "string" ? { type: e } : e;
+      if (!evt.preventDefault) evt.preventDefault = () => {};
+      (listeners[evt.type] || []).forEach((fn) => fn(evt));
+    },
+    click() { this.dispatchEvent("click"); },
+    focus() {},
+    setAttribute(k, v) { this.attributes[k] = String(v); },
+  };
+}
+function ensure(id) {
+  if (!byId.has(id)) byId.set(id, makeNode(id));
+  return byId.get(id);
+}
+
+const signInTab = ensure("auth-tab-signin");
+signInTab.dataset.authMode = "signin";
+const registerTab = ensure("auth-tab-register");
+registerTab.dataset.authMode = "register";
+ensure("full-name-group").hidden = true;
+ensure("confirm-password-group").hidden = true;
+ensure("login-error").hidden = true;
+
+const calls = [];
+const ctx = {
+  window: { location: { assign() {} } },
+  document: {
+    getElementById(id) { return ensure(id); },
+    querySelectorAll(sel) { return sel === ".auth-mode-tab" ? [signInTab, registerTab] : []; },
+  },
+  fetch: async (url, opts) => {
+    calls.push({ url, body: JSON.parse(opts.body) });
+    return { ok: true, status: 201, async json() { return { redirect_url: "/" }; } };
+  },
+  Date,
+  setTimeout,
+  console,
+};
+ctx.window = ctx;
+vm.runInNewContext(fs.readFileSync("static/js/login.js", "utf8"), ctx);
+
+(async () => {
+  // In Sign In mode, Full Name group stays hidden & not required; demo autofill works untouched
+  assert.strictEqual(ensure("full-name-group").hidden, true);
+  assert.strictEqual(ensure("login-full-name").required, false);
+  ensure("autofill-demo-btn").click();
+  assert.strictEqual(ensure("login-email").value, "demo@briefready.in");
+
+  // Switch to Create Account -> Full Name visible & required; empty/1-char name blocked before fetch
+  registerTab.click();
+  assert.strictEqual(ensure("full-name-group").hidden, false);
+  assert.strictEqual(ensure("login-full-name").required, true);
+
+  ensure("login-full-name").value = " A ";
+  ensure("login-email").value = "newuser@studio.in";
+  ensure("login-password").value = "Secret123";
+  ensure("login-confirm-password").value = "Secret123";
+  ensure("login-form").dispatchEvent("submit");
+  await new Promise((r) => setTimeout(r, 10));
+
+  assert.strictEqual(calls.length, 0, "Should block short full name client-side");
+  assert.strictEqual(ensure("login-error").hidden, false);
+  assert.ok(ensure("login-error").textContent.includes("2 characters"));
+
+  // Valid trimmed Full Name submits to /api/auth/register
+  ensure("login-full-name").value = "  Priya   Nair ";
+  ensure("login-form").dispatchEvent("submit");
+  await new Promise((r) => setTimeout(r, 10));
+
+  assert.strictEqual(calls.length, 1);
+  assert.strictEqual(calls[0].url, "/api/auth/register");
+  assert.strictEqual(calls[0].body.display_name, "Priya Nair");
+
+  process.stdout.write("NODE_LOGIN_FULLNAME_OK");
+})();
+"""
+        proc = subprocess.run(
+            [node_bin, "-e", script],
+            cwd=str(Path(__file__).resolve().parent.parent),
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(
+            proc.returncode,
+            0,
+            f"Node login harness failed:\nSTDOUT: {proc.stdout}\nSTDERR: {proc.stderr}",
+        )
+        self.assertIn("NODE_LOGIN_FULLNAME_OK", proc.stdout)
 
 
 if __name__ == "__main__":

@@ -198,6 +198,12 @@ def create_app(
         if not payload and request.form:
             payload = request.form.to_dict()
 
+        raw_full_name = (
+            payload.get("display_name")
+            if payload.get("display_name") is not None
+            else payload.get("full_name")
+        )
+        display_name = str(raw_full_name or "")
         email = (payload.get("email") or "").strip().lower()
         password = str(payload.get("password") or "")
         if "confirm_password" in payload:
@@ -209,7 +215,10 @@ def create_app(
         rzp_configured = bool(key_id and key_secret)
         try:
             user = demo_store.register_user(
-                email, password, razorpay_configured=rzp_configured
+                email,
+                password,
+                display_name=display_name,
+                razorpay_configured=rzp_configured,
             )
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
@@ -223,6 +232,7 @@ def create_app(
                 {
                     "authenticated": True,
                     "email": user["email"],
+                    "display_name": user["display_name"],
                     "workspace_token": user["workspace_token"],
                     "redirect_url": url_for("workspace"),
                     "briefs": [],
