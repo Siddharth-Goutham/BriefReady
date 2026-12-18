@@ -247,19 +247,29 @@ node --check static/js/fork_previews.js
 
 ## 8. Roadmap
 
-BriefReady is currently a live freemium SaaS MVP (**Starter ₹0 → Pro ₹199/mo → Studio ₹499/mo**). Our next 12 months combine **product expansion, customer acquisition, and monetization** to scale from an early MVP into a self-sustaining SaaS business.
+BriefReady is currently a live freemium product (**Starter ₹0 → Pro ₹199/mo → Studio ₹499/mo**). Below is what we plan to build next, in order, who each step is for, and what it takes to ship.
 
-### Phase 1: Launch, Acquisition & Live Revenue (Months 1–3)
-- **Go-To-Market & Viral Loop:** Drive initial organic growth through freelancer, agency, and custom-order communities (LinkedIn, X, Reddit, indie WhatsApp groups), using the public `/share/<slug>` client link itself as a built-in *"Powered by BriefReady"* acquisition loop—every quote sent turns a client into a potential user.
-- **Content & Demo-Led Advertising:** Publish short side-by-side demo reels (*"messy WhatsApp thread → priced A/B scope in 15 seconds"*), targeted search ads for scope-agreement and freelance-quote templates, and a lightweight SEO landing page around niche scoping workflows (web dev, branding, events, consulting).
-- **Live Billing & Frictionless Activation:** Upgrade from optional Razorpay test-mode checkout to live recurring subscriptions with webhook-driven invoicing and renewals, converting high-intent **Starter** users who hit the 3-brief monthly cap into **Pro (`₹199/mo`)**.
-- **Patch & Reliability Cadence:** Maintain weekly telemetry-driven bug fixes, tighter LLM fallback tuning, and onboarding refinements based on real user drop-off points.
+### 1. Live Billing & Automated Renewals (Months 1–3)
+- **Who it's for:** Solo freelancers and creators who hit the 3-brief limit on the free Starter plan and want to upgrade to Pro (`₹199/mo`) or Studio (`₹499/mo`).
+- **What we'll build:** Switch from test-mode checkout to live recurring Razorpay subscriptions with automatic renewals and receipts, plus a clear upgrade prompt when a user reaches their monthly cap.
+- **What it takes:** Live Razorpay business KYC approval, automated webhooks to keep plan statuses in sync, and basic billing emails.
 
-### Phase 2: Retention, Partnerships & Mid-Market Upsell (Months 4–6)
-- **Outbound Sales & Agency Partnerships:** Pitch boutique design studios, dev shops, and event agencies directly with personalized sample briefs, plus partner with freelancer cohorts, bootcamps, and business-template creators for referral commissions.
-- **Direct Client Dispatch (WhatsApp Cloud & Email):** Send `/share/<slug>` links and locked PDF agreements straight from the workspace to cut quote-to-sign-off friction and shorten sales cycles.
-- **Sticky Pro/Studio Upgrades:** Ship a reusable **Clause & Milestone Library** and **Custom Domain Template Builder** so agencies standardize their entire scoping playbook inside BriefReady—driving higher retention and **Studio (`₹499/mo`)** upgrades.
+### 2. One-Tap Client Sending via WhatsApp & Email (Months 1–3)
+- **Who it's for:** Freelancers and small studios who send multiple quotes a week and want faster client replies.
+- **What we'll build:** Send the client share link and the locked PDF agreement straight from BriefReady instead of copying and pasting links manually, plus simple alerts when a client opens or locks their choices.
+- **What it takes:** WhatsApp Business Cloud API approval, an email delivery service (like Resend or Postmark), and client message templates.
 
-### Phase 3: Team Expansion & Higher LTV (Months 7–12)
-- **Multi-Seat Studio Plans & Role-Based Access:** Expand the shared Studio workspace with individual member logins, email invites, and permissions (`Owner` / `Editor` / `Viewer`), shifting pricing toward per-seat agency plans and higher Average Revenue Per User (ARPU).
-- **Scope-to-Payment Collection:** Connect locked `/share/<slug>` agreements directly to milestone deposit links (UPI / Razorpay) so users move from scope approval to collected advance in one flow—directly tying BriefReady to measurable customer ROI.
+### 3. Reusable Clause Library & Custom Templates (Months 4–6)
+- **Who it's for:** Boutique design studios, dev shops, and event/custom-order businesses on the Studio plan who repeat the same terms on every project.
+- **What we'll build:** Let users save their own payment terms, revision limits, and milestone notes to reuse across briefs, and create their own custom scoping templates beyond the 4 built-in presets.
+- **What it takes:** Saving custom clauses and templates in the database, a simple template editor inside the workspace, and updating the PDF generator to insert selected terms automatically.
+
+### 4. Multi-Person Team Accounts & Roles (Months 6–9)
+- **Who it's for:** Small agencies with 2–10 people who need to collaborate on client briefs without sharing one login.
+- **What we'll build:** Email invites, separate logins for each team member, and basic permissions (`Owner`, `Editor`, `Viewer`) inside a shared Studio workspace.
+- **What it takes:** Expanding the account system to link multiple users to one workspace, adding invite emails, and checking permissions on edits and exports.
+
+### 5. Scope-to-Advance Payment Links (Months 9–12)
+- **Who it's for:** Freelancers and agencies who want to get paid faster as soon as a client approves a scope.
+- **What we'll build:** Attach a UPI or Razorpay deposit link directly to the locked client approval page so clients can pay their starting advance right after locking in their choices.
+- **What it takes:** Payment link generation via Razorpay, tracking deposit statuses inside the Workspace drawer, and updating the PDF agreement once a deposit is paid.
